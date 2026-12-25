@@ -152,7 +152,7 @@ Let your agents finish before the next command, because it restarts the PC at th
 also when a download fails again. It installs what is missing and updates the screen:
 
 ```sh
-ssh t3os 'sudo rm /var/lib/t3os/done /var/lib/t3os/tools.done && sudo systemctl start t3os-firstboot'
+ssh t3os 'sudo rm -f /var/lib/t3os/done /var/lib/t3os/tools.done && sudo systemctl start t3os-firstboot'
 ```
 
 **The screen says `incomplete, ... failed`.** A website was blocked or down. The rest is
