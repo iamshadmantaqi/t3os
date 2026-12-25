@@ -129,12 +129,12 @@ class DiskGuardTests(unittest.TestCase):
 class ScreenTests(unittest.TestCase):
     """What screen.sh shows. It draws on a file here."""
 
-    def draw(self, *calls, log=""):
+    def draw(self, *calls, log="", **more):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "log").write_text(log)
             (tmp / "disk").write_text("/dev/nvme0n1 (1T Disk)\n")
-            env = {"PATH": os.environ["PATH"], "TERMINAL": str(tmp / "tty"), "STATE": str(tmp), "LOG": str(tmp / "log")}
+            env = {"PATH": os.environ["PATH"], "TERMINAL": str(tmp / "tty"), "STATE": str(tmp), "LOG": str(tmp / "log"), **more}
             for call in calls:
                 subprocess.run(["sh", str(STICK / "screen.sh"), *call], env=env, check=True)
             return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", (tmp / "tty").read_text())
@@ -162,6 +162,34 @@ finish: subiquity/Late/run: Command returned non-zero exit status 1.
         for text in (ubuntu, t3os):  # never promise this after the install began
             self.assertNotIn("Nothing was erased", text)
             self.assertIn("Treat its old data as gone.", " ".join(text.split()))
+
+    def test_a_failure_shows_an_error_that_is_only_in_the_events(self):
+        events = """subiquity/Install/install:
+ subiquity/Install/install/curtin_install: installing missing packages
+{}
+subiquity/Error/run:
+ subiquity/Error/run/command_0: sh /cdrom/t3os/screen.sh failed
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            journalctl = Path(tmp, "journalctl")  # -F lists the tags, and -t picks one
+            journalctl.write_text("""#!/bin/sh
+case "$*" in
+*-F*) printf '%s\\n' subiquity_echo.7 subiquity_event.7 kernel ;;
+*) for tag; do [ ! -e "$JOURNAL/$tag" ] || cat "$JOURNAL/$tag"; done ;;
+esac
+""")
+            journalctl.chmod(0o755)
+            env = {"LOG": "", "JOURNAL": tmp, "PATH": f"{tmp}:{os.environ['PATH']}"}
+            Path(tmp, "subiquity_echo.7").write_text("cp: cannot stat 'a.deb'\n  running sh /cdrom/t3os/screen.sh failed\n")
+            for event, shown in (
+                ("subiquity/Install/install: Failed to use fsimage: 'a.squashfs'", "Failed to use fsimage: 'a.squashfs'"),
+                # Our script says more than the event about it.
+                ("subiquity/Install/install: Command execution failure: ['late.sh']", "cp: cannot stat 'a.deb'"),
+            ):
+                with self.subTest(event=event):
+                    Path(tmp, "subiquity_event.7").write_text(events.format(event))
+                    text = self.draw(("step", "2"), ("failed",), **env)
+                    self.assertIn(f"last error was:\n\n  {shown}\n", re.sub(r" +\n", "\n", text))
 
     def test_a_failure_keeps_the_screen_of_a_stop(self):
         self.assertIn("NO DISK", self.draw(("step", "1"), ("stop", "NO-DISK", "NO DISK", "None."), ("failed",)))

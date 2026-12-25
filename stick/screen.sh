@@ -123,11 +123,14 @@ stop)
 failed)
   [ ! -e "$run/stopped" ] || exit 0
   # The last line that says what is wrong, from our scripts and from the installer.
+  # An error in the installer itself is only in its events: "subiquity/Install/install: <error>".
+  # Indented events are the steps inside, and most of them only say what they do.
   # shellcheck disable=SC2046 # one -t for each part of the installer
   reason=$({ [ -n "${LOG:-}" ] && cat "$LOG" || journalctl -b -o cat $(journalctl -b -F SYSLOG_IDENTIFIER |
-    sed -nE 's/^((subiquity_echo|subiquity_log|curtin_log)\..*)/-t \1/p'); } 2>/dev/null |
+    sed -nE 's/^((subiquity_echo|subiquity_event|subiquity_log|curtin_log)\..*)/-t \1/p'); } 2>/dev/null |
+    sed -E '/^ +subiquity\//d; s|^subiquity/[^ ]*||' |
     grep -vE "^ *(\+|start:|finish:|running |raise |Command: |Exit code|Reason: |Stdout: |mdadm: |An error occurred)" |
-    grep -vE "returned non-zero|Unexpected error while running|Stderr: *('')?$|^ *Traceback|before retry" |
+    grep -vE "returned non-zero|Command execution failure|Unexpected error while running|Stderr: *('')?$|^ *Traceback|before retry" |
     grep -iE 'error|fail|cannot|can.t|unable|not |no space|denied|missing|invalid' | tail -n 1 |
     sed -E 's/^ *(Stderr: *)?//' | tr -d '\033' | cut -c1-300)
   case $at in
