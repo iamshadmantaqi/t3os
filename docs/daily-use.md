@@ -142,24 +142,12 @@ line with `FAIL`. Some lines with `WARN`
 First read [Known catches](../README.md#known-catches), or give that link to your
 agent. It has the problems with hardware, the kernel, Tailscale and T3 Connect.
 
-**The screen says `dev tools incomplete`.** A download failed. See which one:
-
-```sh
-ssh t3os 'grep -E "MISS|failed" /var/lib/t3os/tools.log'
-```
-
-Let your agents finish before the next command, because it restarts the PC at the end,
-also when a download fails again. It installs what is missing and updates the screen:
+**The screen says `dev tools incomplete` or `incomplete, ... failed`.** A website was
+blocked or down. The rest is installed. This runs the failed steps again. It restarts the
+PC at the end, so let your agents finish first:
 
 ```sh
 ssh t3os 'sudo rm -f /var/lib/t3os/done /var/lib/t3os/tools.done && sudo systemctl start t3os-firstboot'
-```
-
-**The screen says `incomplete, ... failed`.** A website was blocked or down. The rest is
-installed. This runs the failed steps again, and restarts the PC at the end:
-
-```sh
-ssh t3os 'sudo rm /var/lib/t3os/done && sudo systemctl start t3os-firstboot'
 ```
 
 **First boot stops at a step.** It tries again every 20 seconds. Read the log:
