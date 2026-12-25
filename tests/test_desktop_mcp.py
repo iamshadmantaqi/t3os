@@ -64,6 +64,20 @@ class DesktopMcpTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
             self.assertEqual(server.key("ctrl+a"), "ok")
 
+    def test_drag_ends_with_three_motions_over_the_target(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        for x2 in (0, 1, 2, 1439):
+            with mock.patch.object(subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
+                server.drag(400, 300, x2, 80)
+            held = " ".join(run.call_args.args[0]).split("mousedown 1")[1].split("mouseup 1")[0]
+            moves = [tuple(map(int, m.split()[:2])) for m in held.split("mousemove ")[1:]]
+            self.assertEqual(moves[-1], (x2, 80))
+            for (x, y), (after, _) in zip(moves[-3:], moves[-2:]):
+                self.assertEqual((abs(x - after), y), (1, 80))
+            self.assertTrue(all(0 <= x < 1440 for x, _ in moves), moves)
+
     def test_the_socket_file_of_a_killed_x_server_is_not_a_screen(self):
         server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
