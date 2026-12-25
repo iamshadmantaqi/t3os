@@ -473,6 +473,7 @@ def serve() -> None:
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"no method {method}"}})
             continue
         send({"jsonrpc": "2.0", "id": rid, "result": result})
+    type_lock.acquire()  # a text that is half typed still has to free its spare keys
 
 
 if __name__ == "__main__":
