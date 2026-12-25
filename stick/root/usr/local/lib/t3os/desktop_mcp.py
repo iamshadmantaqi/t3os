@@ -20,6 +20,7 @@ desktop.sh registers it for each agent:
 """
 
 import base64
+import fcntl
 import inspect
 import json
 import os
@@ -360,7 +361,9 @@ def type_with_spare_keys(text: str) -> None:
 @tool
 def type_text(text: str) -> str:
     """Type text into the window that has focus."""
-    with type_lock:
+    with type_lock, open(__file__) as own:
+        if SHARED_DISPLAY:
+            fcntl.flock(own, fcntl.LOCK_EX)  # the servers of other sessions type on this screen too
         type_keys(text) if text.isascii() else type_with_spare_keys(text)
     return told()
 
