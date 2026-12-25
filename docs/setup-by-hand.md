@@ -231,5 +231,7 @@ with [step 5](#5-connect). When you delete the machine, delete the ISO too. It h
 keys and passwords.
 
 We tested this with QEMU and KVM on Linux, also with the disk and CD drive that Proxmox
-uses by default. We did not test VirtualBox, VMware or Hyper-V. A Mac with Apple silicon
-does not work, because it has another kind of processor.
+uses by default. It also works in Hyper-V: Generation 2, static memory, an External virtual
+switch, and Secure Boot with the template `Microsoft UEFI Certificate Authority`. We did not
+test VirtualBox or VMware. A Mac with Apple silicon does not work, because it has another
+kind of processor.

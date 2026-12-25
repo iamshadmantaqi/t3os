@@ -43,6 +43,7 @@ DIR = "/tmp/t3os-spaces"
 SOCK = f"{DIR}/ctl.sock"
 BY_KEY = f"{DIR}/by-key"
 AGENTS = {"claude", "codex"}  # never stopped by a sweep
+TMUX = "tmux: server"  # not stopped either, because all sessions of this user are in it
 MAIN_PORT = 5999  # the main screen, :99
 HOME = os.path.expanduser("~")
 MAX = 40
@@ -56,10 +57,11 @@ def port(n: int) -> int:
     return 5910 + n
 
 
-def tailscale_serve(*args: str) -> None:
+def tailscale_serve(*args: str) -> str:
     # The screen still works over SSH if Tailscale is missing or does not answer.
     with contextlib.suppress(FileNotFoundError, subprocess.TimeoutExpired):
-        subprocess.run(["tailscale", "serve", *args], capture_output=True, timeout=5)
+        return subprocess.run(["tailscale", "serve", *args], capture_output=True, text=True, timeout=5).stdout
+    return ""
 
 
 def in_space(n: int, *argv: str, cwd: str | None = None, unit: str | None = None) -> None:
@@ -139,14 +141,19 @@ def keep_awake(vnc_port: int, forever: bool = False) -> None:
         time.sleep(5 if forever else 0.5)
 
 
+def name(pid: int) -> str:
+    with open(f"/proc/{pid}/comm", errors="replace") as f:  # Linux can cut it inside a letter
+        return f.read().strip()
+
+
 def stat(pid: int) -> tuple[int, str]:
     """pid's parent and start time."""
-    with open(f"/proc/{pid}/stat") as f:
+    with open(f"/proc/{pid}/stat", errors="replace") as f:
         fields = f.read().rsplit(")", 1)[1].split()
     return int(fields[1]), fields[19]
 
 
-def on_display(n: int, key: str = "") -> dict[int, str]:
+def on_display(n: int, key: str = "", kept: bool = False) -> dict[int, str]:
     """This user's processes outside space n's slice that were started with
     DISPLAY set to its display: pid -> start time. Agents start apps from
     their own shell with DISPLAY=:10N, so the slice does not hold them.
@@ -154,7 +161,10 @@ def on_display(n: int, key: str = "") -> dict[int, str]:
     With the session's key, it also returns their parents that the same
     session started, up to its agent: a shell loop that keeps restarting an
     app has the key but not the DISPLAY, because agent-shell.sh exports it
-    after the loop's shell starts."""
+    after the loop's shell starts.
+
+    An agent that the session's agent started has this DISPLAY too, but its own
+    screen. So it and all it started are left out, except with `kept`."""
     want = {f"DISPLAY={display(n)}".encode(), f"DISPLAY={display(n)}.0".encode()}
     mark = {f"CLAUDE_CODE_SESSION_ID={key}".encode(), f"CODEX_THREAD_ID={key}".encode()} if key else set()
     envs: dict[int, set[bytes]] = {}
@@ -174,12 +184,20 @@ def on_display(n: int, key: str = "") -> dict[int, str]:
             with open(f"/proc/{pid}/cgroup") as f:
                 if f"/t3os-space-{n}.slice/" in f.read():
                     continue
+            agent = pid
+            try:
+                while agent in envs and name(agent) not in AGENTS:
+                    agent = stat(agent)[0]
+            except OSError:  # a parent ended just now, so pid has no agent above it any more
+                agent = 0
+            # `timeout` passes the signal on, maybe to an agent, and it ends with its command anyway.
+            if not kept and (name(pid) in (TMUX, "timeout") or not want.isdisjoint(envs.get(agent, ()))):
+                continue
             parent, found[pid] = stat(pid)
-            while mark and not mark.isdisjoint(envs.get(parent, ())):
-                with open(f"/proc/{parent}/comm") as f:
-                    if f.read().strip() in AGENTS:
-                        break
-                grand, found[parent] = stat(parent)
+            while mark and not mark.isdisjoint(envs.get(parent, ())) and name(parent) not in AGENTS | {TMUX}:
+                grand, started = stat(parent)
+                if name(parent) != "timeout":
+                    found[parent] = started
                 parent = grand
         except OSError:
             continue
@@ -194,7 +212,7 @@ def signal_if_same(pid: int, started: str, sig: int) -> None:
     except OSError:
         return
     try:
-        with open(f"/proc/{pid}/stat") as f:
+        with open(f"/proc/{pid}/stat", errors="replace") as f:
             if f.read().rsplit(")", 1)[1].split()[19] == started:
                 signal.pidfd_send_signal(fd, sig)
     except OSError:
@@ -228,16 +246,34 @@ def sweep(n: int, key: str = "") -> None:
         time.sleep(0.1)
 
 
+def listens(n: int) -> bool:
+    """A screen or another program uses the port of screen n."""
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # only a listener counts
+        try:
+            probe.bind(("127.0.0.1", port(n)))
+        except OSError:
+            return True
+    return False
+
+
+def taken(n: int) -> bool:
+    """Something else uses n: an X server, a program on its port, or an agent that outlived
+    the last screen n, whose apps would open here."""
+    return listens(n) or os.path.exists(f"/tmp/.X11-unix/X{100 + n}") or bool(on_display(n, kept=True))
+
+
 class Spaces:
     def __init__(self) -> None:
         self.live: dict[int, str] = {}  # n -> label
         self.keys: dict[int, str] = {}  # n -> agent session key
         self.lock = threading.Lock()
+        self.shared: set[int] = set()  # the tailnet can reach these
+        self.sharing = threading.Lock()  # of two `tailscale serve` at once, one fails
 
     def create(self, label: str, key: str = "") -> int:
         with self.lock:
-            n = next((n for n in range(1, MAX + 1) if n not in self.live
-                      and not os.path.exists(f"/tmp/.X11-unix/X{100 + n}")), None)
+            n = next((n for n in range(1, MAX + 1) if n not in self.live and not taken(n)), None)
             if n is None:
                 raise RuntimeError(f"all {MAX} spaces are in use")
             self.live[n] = label
@@ -263,24 +299,43 @@ class Spaces:
         threading.Thread(target=keep_awake, args=(port(n),), daemon=True).start()
         in_space(n, "openbox", "--config-file", "/etc/xdg/t3os/openbox-rc.xml")
         in_space(n, "/usr/local/lib/t3os/panel", "agent")
-        tailscale_serve("--bg", "--tcp", str(port(n)), f"tcp://localhost:{port(n)}")
+        self.shared.add(n)
+        self.share()
         if re.fullmatch(r"[A-Za-z0-9-]{1,64}", key):
-            self.keys[n] = key
-            os.makedirs(BY_KEY, mode=0o700, exist_ok=True)
-            with open(f"{BY_KEY}/.{key}", "w") as f:
-                f.write(display(n) + "\n")
-            os.replace(f"{BY_KEY}/.{key}", f"{BY_KEY}/{key}")
+            with self.lock:  # another screen of the session can open or close now
+                self.keys[n] = key
+                os.makedirs(BY_KEY, mode=0o700, exist_ok=True)
+                with open(f"{BY_KEY}/.{key}", "w") as f:
+                    f.write(display(n) + "\n")
+                os.replace(f"{BY_KEY}/.{key}", f"{BY_KEY}/{key}")
+
+    def share(self) -> None:
+        """Makes `tailscale serve` match the open screens. The next call repeats what fails."""
+        with self.sharing:
+            status = tailscale_serve("status", "--json")
+            if not status:
+                return
+            ports = (json.loads(status) or {}).get("TCP") or {}
+            for n in range(1, MAX + 1):
+                on = ports.get(str(port(n)), {}).get("TCPForward") == f"localhost:{port(n)}"
+                if n in self.shared and not on:
+                    tailscale_serve("--bg", "--tcp", str(port(n)), f"tcp://localhost:{port(n)}")
+                elif on and n not in self.shared and not listens(n):  # else the user shares a program
+                    tailscale_serve(f"--tcp={port(n)}", "off")
 
     def destroy(self, n: int) -> None:
         # New shell commands of the session stop using the screen. A newer screen
         # of the same session keeps the file.
         key = self.keys.pop(n, "")
-        if key and key not in self.keys.values() and os.path.exists(f"{BY_KEY}/{key}"):
-            os.remove(f"{BY_KEY}/{key}")
+        if key:
+            with self.lock, contextlib.suppress(FileNotFoundError), open(f"{BY_KEY}/{key}") as f:
+                if f.read() == f"{display(n)}\n":
+                    os.remove(f.name)
         # Before the X server and before n is free, so a new space never gets them.
         sweep(n, key)
         subprocess.run(["systemctl", "--user", "stop", f"t3os-space-{n}.slice"], capture_output=True)
-        tailscale_serve(f"--tcp={port(n)}", "off")
+        self.shared.discard(n)
+        self.share()
         shutil.rmtree(f"{HOME}/.cache/t3os/spaces/{n}", ignore_errors=True)
         if os.path.exists(f"/tmp/.X11-unix/X{100 + n}"):
             os.remove(f"/tmp/.X11-unix/X{100 + n}")
@@ -348,6 +403,7 @@ def daemon() -> None:
         os.remove(path)
     subprocess.run(["systemctl", "--user", "stop", "t3os-space-*.slice"], capture_output=True)
     shutil.rmtree(f"{HOME}/.cache/t3os/spaces", ignore_errors=True)  # their Chrome profiles
+    SPACES.share()
     if os.path.exists(SOCK):
         os.remove(SOCK)
     threading.Thread(target=keep_awake, args=(MAIN_PORT, True), daemon=True).start()

@@ -59,8 +59,9 @@ sed -i 's/ *console=tty9//g' "$t/etc/default/grub" "$t"/etc/default/grub.d/*.cfg
 # whatever Wi-Fi card the box has then (netplan's networkd backend needs it by name).
 # dhcp-identifier: Ubuntu's initramfs asks for an address with the MAC address as its ID. With
 # another ID here, the router sees two computers, and the PC gets a new address at a restart.
+# Hyper-V synthetic NICs (hv_netvsc) keep eth* names instead of en*.
 rm -f "$t"/etc/netplan/*.yaml
-printf 'network:\n  version: 2\n  ethernets:\n    lan:\n      match: {name: "en*"}\n      dhcp4: true\n      dhcp-identifier: mac\n      optional: true\n' \
+printf 'network:\n  version: 2\n  ethernets:\n    lan:\n      match: {name: "en*"}\n      dhcp4: true\n      dhcp-identifier: mac\n      optional: true\n    lan-eth:\n      match: {name: "eth*"}\n      dhcp4: true\n      dhcp-identifier: mac\n      optional: true\n' \
   >"$t/etc/netplan/60-t3os.yaml"
 if [ -s "$src/wifi.yaml" ]; then
   install -D -m 600 "$src/wifi.yaml" "$t/etc/t3os/wifi.yaml"

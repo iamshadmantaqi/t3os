@@ -15,20 +15,19 @@ from unittest import mock
 SERVER = Path(__file__).resolve().parent.parent / "stick/root/usr/local/lib/t3os/desktop_mcp.py"
 
 
+def load_server():
+    spec = importlib.util.spec_from_file_location("desktop_mcp", SERVER)
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    return server
+
+
 def talk(*messages: dict) -> dict:
     """Sends messages to a fresh server and returns its replies by id."""
     lines = "".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages)
     out = subprocess.run([sys.executable, str(SERVER)], input=lines, capture_output=True, text=True,
                          timeout=10).stdout
     return {r["id"]: r for r in map(json.loads, out.splitlines())}
-
-
-def load():
-    """Imports the server as a module."""
-    spec = importlib.util.spec_from_file_location("desktop_mcp", SERVER)
-    server = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(server)
-    return server
 
 
 @unittest.skipIf(sys.version_info < (3, 10), "the server runs only on the box, which has Python 3.14")
@@ -51,7 +50,7 @@ class DesktopMcpTests(unittest.TestCase):
         self.assertEqual(replies[2]["error"]["code"], -32601)
 
     def test_text_outside_ascii_gets_its_own_keys_before_it_is_typed(self):
-        server = load()
+        server = load_server()
         calls = []
 
         def run(*args: str, timeout: float = 30) -> bytes:
@@ -68,8 +67,23 @@ class DesktopMcpTests(unittest.TestCase):
             ("keycode 8 = U1F680",), "\U0001f680b",
             ("keycode 8 = ", "keycode 97 = ")])
 
+    def test_key_reports_a_name_xdotool_ignored_even_when_it_exits_zero(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        server.notices.append("Your old screen is gone.")
+        warning = b"(symbol) No such key name 'cmd'. Ignoring it.\n"
+        with mock.patch.object(subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b"", warning * 2)
+            with self.assertRaises(RuntimeError) as error:
+                server.key("cmd+a")
+            self.assertEqual(str(error.exception).count("No such key name 'cmd'"), 1)
+            self.assertIn("Other keys may have been pressed.", str(error.exception))
+            self.assertIn("Your old screen is gone.", str(error.exception))
+            run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
+            self.assertEqual(server.key("ctrl+a"), "ok")
+
     def test_the_socket_file_of_a_killed_x_server_is_not_a_screen(self):
-        server = load()
+        server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "X101")
             with socket.socket(socket.AF_UNIX) as x:

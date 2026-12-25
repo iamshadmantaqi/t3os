@@ -19,6 +19,7 @@ Python standard library only. The tests also run on Python 3.9 (macOS).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -135,25 +136,30 @@ def newest_copy(newest: Optional[Release]) -> Tuple[Copy, str]:
     installed = folder(GUIDE)
     note = "GitHub did not answer, so this may be old. "
     if newest:
-        if installed.release == newest:
-            return installed, ""
         path = CACHE / f"t3os-{newest.version}-{newest.commit}.tar.gz"
-        if tarball(path).release != newest:
+        current = installed if installed.release == newest else tarball(path)
+        if current.release != newest:
             CACHE.mkdir(parents=True, exist_ok=True)
             part = path.with_suffix(f".{os.getpid()}")
             status, body = curl(f"{RELEASES}/download/v{newest.version}/t3os.tar.gz", 20)
             part.write_bytes(body if status == 200 else b"")
             if tarball(part).release == newest:
                 part.replace(path)
+                current = tarball(path)
             else:
                 part.unlink()
                 note = (f"The file of release {newest.version} did not download. " if status != 200 else
                         f"The file of release {newest.version} does not match its VERSION, so it was not used. ")
-        if path.exists():
-            for old in CACHE.glob("t3os-*.tar.gz"):  # a withdrawn release must not come back offline
-                if old != path:
+        for old in CACHE.glob("t3os-*.tar.gz"):
+            if old == path:
+                continue
+            # If the download failed, keep older guides but never a withdrawn one.
+            release = tarball(old).release
+            if current.release == newest or (release and number(release.version) >= number(newest.version)):
+                with contextlib.suppress(OSError):  # gone, or a cache that cannot be written
                     old.unlink()
-            return tarball(path), ""
+        if current.release == newest:
+            return current, ""
     saved = [copy for copy in map(tarball, CACHE.glob("t3os-*.tar.gz")) if copy.release]
     return max(saved + [installed], key=lambda copy: number(copy.release and copy.release.version)), note
 

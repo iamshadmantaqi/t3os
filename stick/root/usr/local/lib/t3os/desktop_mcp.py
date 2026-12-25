@@ -180,6 +180,10 @@ def run(*args: str, timeout: float = 30) -> bytes:
     out = subprocess.run(args, env={**os.environ, "DISPLAY": display()}, capture_output=True, timeout=timeout)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.decode(errors="replace").strip() or f"{args[0]} failed")
+    # xdotool warns on both press and release but exits 0 and sends the other keys.
+    if args[:2] == ("xdotool", "key") and b"No such key name" in out.stderr:
+        warnings = dict.fromkeys(out.stderr.decode(errors="replace").splitlines())
+        raise RuntimeError(told("\n".join(warnings) + "\nOther keys may have been pressed."))
     return out.stdout
 
 

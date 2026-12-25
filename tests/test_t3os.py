@@ -148,13 +148,22 @@ class ReleaseTests(CommandTests):
         self.assertIn("advice from 0.0.1", self.run_command("guide", "catches")[1])
         self.assertEqual(self.server.asked, ["/releases/latest/download/VERSION"])
 
-    def test_a_withdrawn_release_does_not_come_back_offline(self):
-        self.publish(NEXT)
-        self.run_command("guide")
-        self.publish(NEW)
-        self.assertIn("advice from 0.0.2", self.run_command("guide", "catches")[1])
-        self.server.files = {}
-        self.assertIn("advice from 0.0.2", self.run_command("guide", "catches")[1])
+    def test_the_guide_never_falls_back_to_a_withdrawn_release(self):
+        for cached, latest, download, expected in (
+                (NEXT, NEW, True, NEW),
+                (NEXT, OLD, True, OLD),
+                (NEXT, NEW, False, OLD),
+                (NEW, NEXT, False, NEW)):
+            with self.subTest(cached=cached.version, latest=latest.version, download=download):
+                self.publish(cached)
+                self.run_command("guide")
+                self.publish(latest)
+                if not download:
+                    del self.server.files[f"/releases/download/v{latest.version}/t3os.tar.gz"]
+                advice = f"advice from {expected.version}"
+                self.assertIn(advice, self.run_command("guide", "catches")[1].splitlines())
+                self.server.files = {}
+                self.assertIn(advice, self.run_command("guide", "catches")[1].splitlines())
 
     def test_a_file_that_is_not_the_release_is_not_used(self):
         self.publish(NEW, VERSION=text(NEXT))
@@ -426,6 +435,15 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(clean("sk-" + "a1b2c3d4e5f6"), "[redacted]")
         self.assertEqual(clean("'/home/octocat/Code/secret/a.py' and ~/.t3/worktrees/secret/x, ~/.t3/userdata"),
                          "'~/Code/[redacted]' and ~/.t3/worktrees/[redacted], ~/.t3/userdata")
+
+    def test_mask_hides_the_folder_names_of_claude_code(self):
+        clean = doctor.masker("box", {"attic"}, "octocat")
+        self.assertEqual(clean("/tmp/claude-1000/-home-octocat-Code-my-shop/tasks/a.output"),
+                         "/tmp/claude-1000/-home-[redacted]/tasks/a.output")
+        self.assertEqual(clean("-home-octocat--t3-worktrees-shop\n'/Users/octocat/.claude/projects/-Users-octocat-src-shop'"),
+                         "-home-[redacted]\n'~/.claude/projects/-Users-[redacted]'")
+        plain = "tool --home-dir /srv -home, the user-home-page"
+        self.assertEqual(clean(plain), plain)
 
 
 if __name__ == "__main__":
