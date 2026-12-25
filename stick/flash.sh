@@ -21,7 +21,9 @@ disk=${1:?usage: flash.sh diskN (macOS) or sdX (Linux)}
 mkdir -p "$here/.cache"
 echo "started $disk $(date +%T)" >"$status"
 trap 'echo "failed: line $LINENO, exit $?" >"$status"' ERR
-fail() { echo "$*" >&2; echo "failed: $*" >"$status"; exit 1; }
+# The file comes first: a closed terminal cannot show the message.
+fail() { echo "failed: $*" >"$status"; echo "$*" >&2; exit 1; }
+trap 'fail "stopped before it finished"' INT TERM HUP
 [[ -s $iso ]] || fail "no ISO at $iso; run stick/build.sh first"
 # Disk names move when a drive is plugged in again, so compare what the disk is.
 expected=${2:-}
@@ -32,7 +34,7 @@ confirm() { # <model and size>
   if [[ -n $expected ]]; then
     [[ ${words[*]} == "$expected" ]] || fail "$disk is '${words[*]}', not '$expected'"
   elif [[ -t 0 ]]; then
-    read -r -p "Type erase to continue: " answer
+    read -r -p "Type erase to continue: " answer || answer= # a closed terminal is not a yes
     [[ $answer == erase ]] || fail "stopped, nothing was written"
   else
     fail "not confirmed. Ask the user, then run: flash.sh $disk '${words[*]}'"
@@ -52,7 +54,7 @@ progress() { # <size of the ISO>
       if [[ $line =~ ^[[:space:]]*([0-9]+)\ bytes ]]; then
         text="$phase: $((BASH_REMATCH[1] * 100 / $1))% of $(($1 / 1000000000)).$(($1 / 100000000 % 10)) GB"
         echo "$text" >"$status"
-        printf '\r%s ' "$text"
+        printf '\r%s ' "$text" || return 1 # the terminal is closed. This stops dd too
         end=$'\n'
       elif [[ $line == "t3os: checking" ]]; then
         phase=checking
@@ -99,7 +101,7 @@ if [[ $(uname -s) == Darwin ]]; then
     sync
     echo "t3os: checking"
     dd if="$1" bs=4m status=progress | cmp -n "$3" - "/dev/$2"' bash "$iso" "$disk" "$size" 2>&1 | progress "$size" || fail "$broken"
-  diskutil eject "/dev/$disk"
+  diskutil eject "/dev/$disk" || true # the drive is already written and checked
 else
   [[ $disk =~ ^[a-z]+$ && -b /dev/$disk ]] || fail "give a whole disk like sdb"
   dev=/dev/$disk

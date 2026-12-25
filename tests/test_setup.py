@@ -11,14 +11,25 @@ STICK = Path(__file__).resolve().parents[1] / "stick"
 
 
 class FlashTests(unittest.TestCase):
-    def flash(self, scenario, expected="USB 16G", built=False):
+    def flash(self, scenario, expected="USB 16G", built=False, system="Linux"):
         # No system binaries in PATH. The fake block device is an ordinary file.
         script = (STICK / "flash.sh").read_text().replace("-b /dev/$disk", "-f $disk")
+        disk = "disk999" if system == "Darwin" else "test"
         mocks = r"""
 dirname() { echo .; }
 date() { :; }
 mkdir() { :; }
-uname() { echo Linux; }
+uname() { echo "$system"; }
+grep() { /usr/bin/grep "$@"; }
+sed() { /usr/bin/sed "$@"; }
+tr() { /usr/bin/tr "$@"; }
+diskutil() {
+    case "$1" in
+      info) printf '   %s\n' "Device / Media Name:  USB" "Protocol:  USB" "Device Location:  External" \
+                "Disk Size:  16G (10 Bytes)" ;;
+      eject) [[ $scenario != eject ]] ;;
+    esac
+}
 stat() { echo 10; }
 tee() { read -r line; echo "$line" >"$1"; }
 lsblk() {
@@ -44,6 +55,15 @@ sudo() {
     if [[ $1 == umount ]]; then
         [[ $scenario != busy ]] || return 1
         if [[ $scenario != remounted ]]; then mounted=; fi
+    elif [[ $1 == bash || $1 == python3 ]]; then
+        case "$scenario" in
+          INT|HUP|TERM)
+            printf '4 bytes\r'
+            until [[ $(<.cache/flash.status) == writing* ]]; do :; done
+            kill -s "$scenario" 0 ;; # like a terminal, to the script and all it started
+        esac
+    elif [[ $1 == eject ]]; then
+        [[ $scenario != eject ]]
     fi
 }
 mounted=/media/usb
@@ -54,9 +74,10 @@ PATH=/nonexistent
             Path(tmp, "test").touch()
             Path(tmp, ".cache/t3os-0.0.1-alpha-67b8cca.iso" if built else "image").write_bytes(b"iso")
             args = [expected] if expected else []
-            result = subprocess.run(["bash", "-c", mocks + script, "flash", "test", *args],
-                                    cwd=tmp, env={"scenario": scenario, "ISO": "" if built else "image"},
-                                    stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", mocks + script, "flash", disk, *args],
+                                    cwd=tmp, env={"scenario": scenario, "system": system, "ISO": "" if built else "image"},
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                    start_new_session=True)
             status = Path(tmp, ".cache/flash.status").read_text()
             self.assertTrue(status.startswith("wrote and verified" if result.returncode == 0 else "failed:"))
             return result
@@ -84,6 +105,32 @@ PATH=/nonexistent
                     subprocess.run(["bash", "-c", f"set -euo pipefail\nstatus={tmp}/status\n{progress}progress 4100000000"],
                                    input=said, text=True, check=True, capture_output=True)
                     self.assertEqual(Path(tmp, "status").read_text(), last + "\n")
+
+    def test_a_stopped_write_ends_the_status_file(self):  # flash() reads the file
+        for system in ("Linux", "Darwin"):
+            for case in ("INT", "HUP", "TERM"):
+                with self.subTest(system=system, case=case):
+                    self.assertNotEqual(self.flash(case, system=system).returncode, 0)
+
+    def test_a_closed_terminal_stops_the_write(self):  # even when dd gets no signal
+        text = (STICK / "flash.sh").read_text()
+        progress = text[text.index("progress() {"):text.index("\n}\n", text.index("progress() {")) + 3]
+        write = "for _ in 1 2 3 4 5; do printf '4 bytes\\r'; sleep 0.1; done; echo >finished"
+        with tempfile.TemporaryDirectory() as tmp:
+            terminal, stdout = os.openpty()
+            os.close(terminal)
+            try:
+                result = subprocess.run(["bash", "-c", f"set -o pipefail\nstatus=status\n{progress}{{ {write}; }} | progress 10"],
+                                        cwd=tmp, stdout=stdout, stderr=subprocess.DEVNULL)
+            finally:
+                os.close(stdout)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(Path(tmp, "finished").exists())
+
+    def test_a_failed_eject_does_not_fail_a_verified_drive(self):
+        for system in ("Linux", "Darwin"):
+            with self.subTest(system=system):
+                self.assertEqual(self.flash("eject", system=system).returncode, 0)
 
     def test_finds_the_iso_that_build_made(self):
         result = self.flash("ok", built=True)
