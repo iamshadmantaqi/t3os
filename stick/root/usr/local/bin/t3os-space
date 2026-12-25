@@ -290,6 +290,7 @@ class Spaces:
         in_space(n, "Xvnc", display(n), "-geometry", "1440x900", "-depth", "24", "-localhost",
                  "-rfbport", str(port(n)), "-SecurityTypes", "VncAuth",
                  "-PasswordFile", f"{HOME}/.config/t3os/vncpasswd", "-AlwaysShared",
+                 "-AcceptSetDesktopSize=0",  # a viewer must not change the size under the agent
                  "-desktop", f"{os.uname().nodename} space {n}",
                  *(["-rendernode", gpu[0]] if gpu else []))
         for _ in range(100):

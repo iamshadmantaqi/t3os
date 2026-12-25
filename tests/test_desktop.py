@@ -152,6 +152,10 @@ class SpaceDaemonTests(unittest.TestCase):
                 spaces.create("Claude", "session")
         self.assertEqual(spaces.live, {})
 
+    def test_a_viewer_cannot_resize_the_screen_of_an_agent(self):
+        self.space.Spaces().create("Claude")
+        self.assertIn("-AcceptSetDesktopSize=0", self.mocks["in_space"].call_args_list[0][0])
+
     def test_closing_an_old_screen_keeps_the_new_one_of_the_same_session(self):
         spaces = self.space.Spaces()
         old, new = spaces.create("Claude", "session"), spaces.create("Claude", "session")
