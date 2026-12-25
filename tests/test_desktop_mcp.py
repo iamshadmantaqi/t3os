@@ -75,6 +75,23 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertTrue(path.exists())
             self.assertFalse(server.answers(str(path)))
 
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_apps_still_open_after_the_session_folder_is_removed(self):
+        server = load_server()
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve() / "worktree"
+            work.mkdir()
+            os.chdir(work)
+            work.rmdir()
+            with mock.patch.object(server, "owned", return_value=False), \
+                    mock.patch.object(server, "daemon", return_value={"n": 1, "display": ":101"}) as daemon:
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], os.path.expanduser("~"))
+                work.mkdir()  # the branch with this folder is back
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], str(work))
+
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         spec = importlib.util.spec_from_file_location("desktop_mcp", SERVER)
         server = importlib.util.module_from_spec(spec)
