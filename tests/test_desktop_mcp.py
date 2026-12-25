@@ -64,6 +64,28 @@ class DesktopMcpTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
             self.assertEqual(server.key("ctrl+a"), "ok")
 
+    def test_windows_gives_the_place_on_the_screen_and_skips_a_window_that_closed(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+
+        def run(args, **_):
+            out, code = "", 0
+            if "_NET_CLIENT_LIST" in args:
+                out = "_NET_CLIENT_LIST(WINDOW): window id # 0x40000c, 0x60000c\n"
+            elif args[1] == "getwindowname":
+                out = "notes\n"
+            elif args[1] == "getwindowgeometry":  # what xdotool says about the same window
+                out = "WINDOW=4194316\nX=4\nY=24\nWIDTH=604\nHEIGHT=289\nSCREEN=0\n"
+            elif args[0] == "xwininfo":
+                code = int("0x60000c" in args)
+                out = ('\nxwininfo: Window id: 0x40000c "notes"\n\n  Absolute upper-left X:  2\n'
+                       "  Absolute upper-left Y:  -4\n  Relative upper-left X:  2\n  Relative upper-left Y:  28\n"
+                       "  Width: 604\n  Height: 289\n  Border Width: 0\n")
+            return subprocess.CompletedProcess(args, code, out, "")
+
+        with mock.patch.object(subprocess, "run", run):
+            self.assertEqual(server.windows(), "0x40000c 2 -4 604 289 notes")
+
     def test_the_socket_file_of_a_killed_x_server_is_not_a_screen(self):
         server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
