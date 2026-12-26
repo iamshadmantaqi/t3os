@@ -187,8 +187,7 @@ virtual machine on 2026-12-20. Where no real hardware was tested, the text says 
 
   ```sh
   sudo apt-get update
-  sudo apt-get install -y linux-modules-nvidia-620-open-generic linux-modules-nvidia-620-open-generic-hwe-26.04-edge nvidia-driver-620-open
-  sudo reboot
+  sudo apt-get install -y linux-modules-nvidia-620-open-generic linux-modules-nvidia-620-open-generic-hwe-26.04-edge nvidia-driver-620-open && sudo reboot
   ```
 
   An automatic update can bring a kernel before its modules. Run this again, and if
