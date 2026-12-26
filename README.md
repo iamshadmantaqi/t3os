@@ -190,6 +190,9 @@ virtual machine on 2026-12-20. Where no real hardware was tested, the text says 
   sudo apt-get install -y linux-modules-nvidia-620-open-generic linux-modules-nvidia-620-open-generic-hwe-26.04-edge nvidia-driver-620-open && sudo reboot
   ```
 
+  This driver is for GTX 16, RTX 20 and newer cards. For older ones, such as GTX 9 and GTX 10,
+  write `580` in place of `620-open` in all three package names.
+
   An automatic update can bring a kernel before its modules. Run this again, and if
   `modinfo nvidia` still fails, try later. Until then,
   [use Linux 7.0](#use-linux-70-instead-of-73).
