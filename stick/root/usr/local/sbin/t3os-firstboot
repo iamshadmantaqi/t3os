@@ -46,7 +46,7 @@ try_step() {
 }
 
 # Use the same tools during setup and in plain SSH commands.
-tool_path='export PATH="$HOME/.local/bin:$HOME/.local/share/vite-plus/bin:$HOME/.local/share/pnpm/bin:$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.vite-plus/bin:$PATH"'
+tool_path='export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:$HOME/.local/share/vite-plus/bin:$HOME/.local/share/pnpm/bin:$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.vite-plus/bin:$PATH"'
 
 # pipefail makes a failed download in `curl | sh` fail the step. Not `runuser -l`: it moves
 # the installer from this service into a login session. When this script ends while other

@@ -260,9 +260,13 @@ def listens(n: int) -> bool:
 
 
 def taken(n: int) -> bool:
-    """Something else uses n: an X server, a program on its port, or an agent that outlived
-    the last screen n, whose apps would open here."""
-    return listens(n) or os.path.exists(f"/tmp/.X11-unix/X{100 + n}") or bool(on_display(n, kept=True))
+    """Something else uses n: an X server, a program on its port, an agent that outlived the
+    last screen n, whose apps would open here, or files of that screen that nobody can delete."""
+    if listens(n) or os.path.exists(f"/tmp/.X11-unix/X{100 + n}") or on_display(n, kept=True):
+        return True
+    # destroy leaves files when Chrome still writes its profile.
+    shutil.rmtree(f"{HOME}/.cache/t3os/spaces/{n}", ignore_errors=True)
+    return os.path.exists(f"{HOME}/.cache/t3os/spaces/{n}")
 
 
 class Spaces:
@@ -288,6 +292,8 @@ class Spaces:
 
     def start(self, n: int, key: str) -> None:
         """Starts the X server and the desktop of screen n, and shares it."""
+        # google-chrome looks for this folder and puts the profile of the screen in it.
+        os.makedirs(f"{HOME}/.cache/t3os/spaces/{n}", mode=0o700)
         gpu = sorted(glob.glob("/dev/dri/renderD*"))[:1]
         in_space(n, "Xvnc", display(n), "-geometry", "1440x900", "-depth", "24", "-localhost",
                  "-rfbport", str(port(n)), "-SecurityTypes", "VncAuth",
