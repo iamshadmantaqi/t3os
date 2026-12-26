@@ -252,6 +252,7 @@ class FeedbackTests(CommandTests):
         events = [body["events"][0] for body in self.server.posted]
         self.assertEqual((len(events), len({json.dumps(event) for event in events})), (3, 1), "a retry is the same event")
 
+    @mock.patch.object(socket, "gethostname", lambda: "test-host")
     def test_private_text_is_masked(self):
         import pwd
         host, user = socket.gethostname(), pwd.getpwuid(os.getuid()).pw_name
@@ -275,6 +276,7 @@ class FeedbackTests(CommandTests):
             self.assertIn(f"--{name} has {limit + 3} characters", out)
         self.assertEqual(self.draft(" \n ")[0], 1, "empty")
 
+    @mock.patch.object(socket, "gethostname", lambda: "test-host")
     def test_a_log_keeps_its_lines_and_loses_what_is_private(self):
         host = socket.gethostname()
         log = (f"$ systemctl --user status t3os-spaced\r\n\x1b[31m● failed\x1b[0m\n\tDec 21 02:34:02 {host} python3[812]: "
