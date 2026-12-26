@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Google Chrome
-Comment=Chrome on the agent screen, dark, with one shared profile
+Comment=Chrome in dark mode with a separate profile for each agent screen
 Exec=google-chrome --force-dark-mode --ozone-platform=x11 --password-store=basic --no-first-run --no-default-browser-check %U
 Icon=google-chrome
 Terminal=false
