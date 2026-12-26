@@ -153,6 +153,27 @@ class LayerTests(unittest.TestCase):
                 self.assertEqual((result.returncode == 0, self.file.exists(), part.exists()), (good, good, False), result.stderr)
         self.assertEqual(starts, [len(body)] * 2)
 
+    def test_a_symlinked_layer_is_resolved_before_the_iso_gets_it(self):
+        layer = self.tmp / "real layer"
+        layer.write_bytes(LAYER)
+        link = self.tmp / "link layer"
+        link.symlink_to(layer)
+        result = self.build(T3OS_LAYER=str(link))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"-map {layer} /casper/ubuntu-server-minimal.ubuntu-server.t3os.squashfs ",
+                      (self.tmp / "xorriso").read_text())
+
+    def test_a_symlinked_cached_layer_is_resolved_before_the_iso_gets_it(self):
+        layer = self.tmp / "real cache layer"
+        layer.write_bytes(LAYER)
+        self.file.symlink_to(layer)
+        self.release()
+        (self.tmp / "xorriso").unlink(missing_ok=True)
+        result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"-map {layer} /casper/ubuntu-server-minimal.ubuntu-server.t3os.squashfs ",
+                      (self.tmp / "xorriso").read_text())
+
     def test_the_iso_gets_the_layer_and_no_kernel(self):
         layer = self.tmp / "my layer"
         layer.write_bytes(LAYER)
