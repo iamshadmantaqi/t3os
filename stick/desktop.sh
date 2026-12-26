@@ -51,7 +51,8 @@ COPYFILE_DISABLE=1 tar -C "$here/root" -cf - \
   etc/systemd/user/t3os-space-.slice.d/90-limit.conf usr/local/bin/t3os-space \
   etc/systemd/user/t3os-spaced.service \
   usr/local/sbin/t3os-desktop-setup usr/local/lib/t3os/packages.sh usr/local/bin/t3os etc/codex/hooks.json \
-  usr/local/lib/t3os/desktop_mcp.py usr/local/lib/t3os/agent-shell.sh etc/claude-code/managed-settings.json \
+  usr/local/lib/t3os/desktop_mcp.py usr/local/lib/t3os/wait_button.py \
+  usr/local/lib/t3os/agent-shell.sh etc/claude-code/managed-settings.json \
   etc/t3os/AGENTS.md etc/tmpfiles.d/t3os-spaces.conf etc/sysctl.d/90-t3os.conf |
   r 'set -o pipefail; sudo tar -C / --no-same-owner -xvf - 2>/dev/null | (cd / && sudo xargs -d "\n" chmod u=rwX,go=rX)'
 r 'sudo tee /usr/local/bin/t3os-doctor >/dev/null && sudo chmod 755 /usr/local/bin/t3os-doctor' <"$here/../bin/t3os-doctor"

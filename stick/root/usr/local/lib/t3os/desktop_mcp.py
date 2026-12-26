@@ -239,7 +239,8 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
             continue
         if first_only:
             return [wid]
-        name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True, text=True, timeout=5)
+        name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True, text=True,
+                              errors="replace", timeout=5)
         # xdotool getwindowgeometry adds the title bar and border to the position twice.
         geo = subprocess.run(["xwininfo", "-id", wid], env=env, capture_output=True, text=True,
                              errors="replace", timeout=5)
@@ -341,7 +342,15 @@ def mouse(x: int, y: int, *args: str) -> str:
 def click(x: int, y: int, button: str = "left", count: int = 1) -> str:
     """Move the mouse to (x, y) and click. button: left, middle, or right.
     count: 2 gives a double click."""
-    return mouse(x, y, "click", "--repeat", str(count), BUTTONS[button])
+    reply = mouse(x, y, "click", "--repeat", str(count), BUTTONS[button])
+    # Openbox can hold the click back while the app already gets keys. Xlib exits if the
+    # screen goes away, so it runs in a process of its own.
+    try:
+        run(sys.executable, "-IS", os.path.join(os.path.dirname(__file__), "wait_button.py"),
+            BUTTONS[button], timeout=15)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("The click did not arrive within 15 seconds. Check the focus before you type.") from None
+    return told(reply)  # the check makes a new screen if this one died
 
 
 @tool
@@ -377,17 +386,19 @@ def type_with_spare_keys(text: str) -> None:
     spare = re.findall(r"^keycode +(\d+) =\s*$", run("xmodmap", "-pke").decode(), re.M)
     if not spare:
         raise RuntimeError("this screen has no spare keys for characters outside ASCII")
+    used = 0
     try:
         while text:
             extra = list(dict.fromkeys(c for c in text if c > "\x9f"))
             end = text.index(extra[len(spare)]) if len(extra) > len(spare) else len(text)
+            used = max(used, min(len(extra), len(spare)))
             set_keys(spare, [f"U{ord(c):04X}" for c in extra[:len(spare)]])
             time.sleep(KEYS_WAIT)
             type_keys(text[:end])
             time.sleep(KEYS_WAIT)
             text = text[end:]
     finally:
-        set_keys(spare, [""] * len(spare))
+        set_keys(spare, [""] * used)  # Openbox is busy for a while after each key, also an unused one
 
 
 @tool
@@ -403,11 +414,27 @@ def type_text(text: str) -> str:
     return told()
 
 
+def without_alt(keys: str) -> str:
+    """Replaces the key names that xdotool sends with Alt by their keycodes. The
+    keyboard map says that Alt+F5 gives F5 too. The xdotool in Ubuntu reads
+    that as "F5 needs Alt"."""
+    names = r"\b(?:F\d+|KP_(?:Add|Divide|Multiply|Subtract))\b"
+    if not re.search(names, keys):
+        return keys
+    keymap = run("xmodmap", "-pke").decode()
+
+    def keycode(name: re.Match) -> str:
+        found = re.search(rf"^keycode +(\d+) = {name[0]}\b", keymap, re.M)
+        return found[1] if found else name[0]
+
+    return re.sub(names, keycode, keys)
+
+
 @tool
 def key(keys: str) -> str:
     """Press keys. Use xdotool syntax. Examples: "Return", "ctrl+l", "alt+Tab".
     For keys in order, use "ctrl+a BackSpace"."""
-    run("xdotool", "key", "--", *keys.split())
+    run("xdotool", "key", "--", *without_alt(keys).split())
     return told()
 
 

@@ -87,6 +87,22 @@ class DesktopMcpTests(unittest.TestCase):
             status.assert_called_with(["tailscale", "serve", "status", "--json"],
                                       stderr=subprocess.DEVNULL, timeout=2)
 
+    def test_click_answers_after_x_shows_the_button_as_released(self):
+        server = load_server()
+        with mock.patch.object(server, "run", side_effect=[b"", subprocess.TimeoutExpired("X", 15)]) as run:
+            with self.assertRaisesRegex(RuntimeError, "did not arrive"):
+                server.click(20, 30, "right")
+        self.assertEqual(run.call_args_list, [
+            mock.call("xdotool", "mousemove", "20", "30", "click", "--repeat", "1", "3"),
+            mock.call(sys.executable, "-IS", str(SERVER.with_name("wait_button.py")), "3", timeout=15)])
+
+        def new_screen(*args, **kwargs):  # the old one died after the click
+            if args[0] == sys.executable:
+                server.notices.append("Your old screen is gone.")
+
+        with mock.patch.object(server, "run", side_effect=new_screen):
+            self.assertEqual(server.click(20, 30), "ok\nYour old screen is gone.")
+
     def test_text_outside_ascii_gets_its_own_keys_before_it_is_typed(self):
         server = load_server()
         server.SHARED_DISPLAY = None
@@ -99,6 +115,9 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(server, "run", run), mock.patch.object(server, "KEYS_WAIT", 0):
             server.type_text("plain")
             self.assertEqual([c[-1] for c in calls], ["plain"])  # ASCII needs no new keys
+            calls.clear()
+            server.type_text("\u00e9")
+            self.assertEqual(calls[-1], ("xmodmap", "-e", "keycode 8 = "))  # not the unused key 97
             calls.clear()
             server.type_text("\u00e9a\u0436\x92\u00e9\U0001f680b")  # 3 characters, 2 spare keys. \x92 has no key name
         self.assertEqual([c[-1] if c[0] == "xdotool" else c[2::2] for c in calls[1:]], [
@@ -148,6 +167,22 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", run):
             self.assertEqual(server.windows(), "0x40000c 2 -4 604 289 notes")
 
+    def test_one_non_utf8_title_does_not_hide_the_other_windows(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        titles = {"0x1": b"M\xfcller\n", "0x2": "café\n".encode()}
+
+        def run(args, **kwargs):
+            if args[1] == "getwindowname":
+                out = titles[args[2]].decode(errors=kwargs.get("errors", "strict"))
+            else:
+                out = "  Absolute upper-left X:  1\n  Absolute upper-left Y:  2\n  Width: 30\n  Height: 40\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+
+        with mock.patch.object(server, "xprop", side_effect=["window id # 0x1, 0x2", "", ""]), \
+                mock.patch.object(subprocess, "run", run):
+            self.assertEqual(server.windows(), "0x1 1 2 30 40 M\ufffdller\n0x2 1 2 30 40 café")
+
     def test_the_socket_file_of_a_killed_x_server_is_not_a_screen(self):
         server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
@@ -176,6 +211,22 @@ class DesktopMcpTests(unittest.TestCase):
                 work.mkdir()  # the branch with this folder is back
                 server.launch("xterm")
                 self.assertEqual(daemon.call_args.args[0]["cwd"], str(work))
+
+    def test_function_keys_are_sent_by_keycode_because_xdotool_adds_alt_to_their_names(self):
+        server = load_server()
+        calls = []
+
+        def run(*args: str, timeout: float = 30) -> bytes:
+            calls.append(args)
+            return (b"keycode  67 = F1 F1 F1 F1 F1 F1 XF86Switch_VT_1\nkeycode  70 = F4 F4\n"
+                    b"keycode  76 = F10 F10\nkeycode  86 = KP_Add KP_Add\n") if args[0] == "xmodmap" else b""
+
+        with mock.patch.object(server, "run", run):
+            server.key("F1 alt+F4 ctrl+shift+F10 KP_Add F13 a")
+            self.assertEqual(calls.pop(), ("xdotool", "key", "--", "67", "alt+70", "ctrl+shift+76", "86", "F13", "a"))
+            calls.clear()
+            server.key("ctrl+l XF86Reload Return")
+            self.assertEqual(calls, [("xdotool", "key", "--", "ctrl+l", "XF86Reload", "Return")])
 
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         spec = importlib.util.spec_from_file_location("desktop_mcp", SERVER)
