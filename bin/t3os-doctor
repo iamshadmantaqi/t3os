@@ -1024,7 +1024,7 @@ def jobs_oom(box: Box) -> Result:
     if rc == 1 and err:
         # Some builds of journalctl lack PCRE2.
         rc, kernel, err = run(journal, timeout=20)
-    oomd = run(["journalctl", "-q", "-o", "cat", "-u", "systemd-oomd", "--since", "-30d"], timeout=20)[1]
+    oomd_rc, oomd, _ = run(["journalctl", "-q", "-o", "cat", "-u", "systemd-oomd", "--since", "-30d"], timeout=20)
     kills = kernel.lower().count("out of memory: killed") + sum("Killed" in l for l in oomd.splitlines())
     issues = [f"{kills} OOM kills in 30 days"] if kills else []
     stalls = re.findall(r"INFO: task (.+?):\d+ blocked for more than (\d+) seconds", kernel)
@@ -1033,6 +1033,8 @@ def jobs_oom(box: Box) -> Result:
         issues.append(f"{name} blocked for over {seconds}s. Check the kernel journal and storage jobs")
     if rc is None or (rc != 0 and err):
         issues.append("kernel journal unavailable")
+    if oomd_rc != 0:
+        issues.append("systemd-oomd journal unavailable")
     return (WARN, "; ".join(issues)) if issues else (OK, "no OOM kills in 30 days")
 
 

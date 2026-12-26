@@ -58,6 +58,19 @@ class VncTests(unittest.TestCase):
             self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "Screen Sharing on"))
 
 
+class OomTests(unittest.TestCase):
+    def test_oomd_query_failure_warns_but_an_empty_journal_is_ok(self):
+        with mock.patch.object(doctor, "run") as run:
+            for rc in (None, 1):
+                with self.subTest(rc=rc):
+                    run.side_effect = [(1, "", ""), (rc, "", "unavailable")]
+                    status, detail = doctor.jobs_oom(None)
+                    self.assertEqual(status, doctor.WARN)
+                    self.assertIn("systemd-oomd journal unavailable", detail)
+            run.side_effect = [(1, "", ""), (0, "", "")]
+            self.assertEqual(doctor.jobs_oom(None), (doctor.OK, "no OOM kills in 30 days"))
+
+
 class OrphanTests(unittest.TestCase):
     def test_a_service_of_its_own_is_not_an_orphan(self):
         units = {"11": "app.slice/run-u5.service", "12": "app.slice/t3code.service", "13": "session-4.scope"}
