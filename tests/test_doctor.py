@@ -346,5 +346,84 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(groups, set(doctor.GROUPS))
 
 
+class GitTmpPacksTests(unittest.TestCase):
+    def _box(self, home: Path):
+        box = object.__new__(doctor.Box)
+        box.home = home
+        return box
+
+    def _add_pack(self, repo: Path, name: str, size: int) -> None:
+        pack_dir = repo / ".git/objects/pack"
+        pack_dir.mkdir(parents=True, exist_ok=True)
+        with open(pack_dir / name, "wb") as f:
+            f.truncate(size)
+
+    def test_repo_working_tree_is_deferred_and_does_not_starve_sibling_repos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            huge = home / "code/aaa-huge-repo"
+            (huge / ".git/objects/pack").mkdir(parents=True)
+            for i in range(250):
+                (huge / f"sub_{i:03d}").mkdir()
+            # Depth-3 repo sits behind huge's depth-2 subdirs in both DFS and unpruned BFS.
+            self._add_pack(home / "code/zzz-org/team/broken-repo", "tmp_pack_leftover", 2 * 10**9)
+
+            ticks = iter([i * 0.05 for i in range(10_000)])
+            tick = lambda: next(ticks)
+            with mock.patch.object(doctor.time, "time", side_effect=tick), \
+                    mock.patch.object(doctor.time, "monotonic", side_effect=tick):
+                status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(status, doctor.WARN)
+        self.assertIn("1 leftover git tmp_pack files", detail)
+
+    def test_finds_packs_up_to_depth_4_and_skips_hidden_node_modules_and_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            # Depths 0, 1, and 4 are scanned; depth 5, hidden dirs, and node_modules are skipped.
+            self._add_pack(home / "code", "tmp_pack_root", 100)
+            self._add_pack(home / "code/one", "tmp_pack_d1", 200)
+            self._add_pack(home / "code/a/b/c/d4", "tmp_pack_d4", 300)
+            self._add_pack(home / "code/a/b/c/d/d5", "tmp_pack_d5", 2 * 10**9)
+            self._add_pack(home / "code/.hidden/repo", "tmp_pack_hid", 2 * 10**9)
+            self._add_pack(home / "code/node_modules/pkg", "tmp_pack_nm", 2 * 10**9)
+            # On case-sensitive filesystems, symlink Code -> code to model APFS ~/code == ~/Code.
+            if not (home / "Code").exists():
+                (home / "Code").symlink_to(home / "code")
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.OK, "3 leftover packs"))
+
+    def test_deadline_stops_scanning_later_code_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._add_pack(home / "code", "tmp_pack_early", 100)
+            (home / "code/repo").mkdir(parents=True)
+            self._add_pack(home / "src", "tmp_pack_late", 2 * 10**9)
+            # Deadline expires while scanning code/; src/ must not be entered.
+            ticks = iter([0.0, 0.1, 0.2, 11.0, 12.0, 13.0])
+            tick = lambda: next(ticks)
+            with mock.patch.object(doctor.time, "time", side_effect=tick), \
+                    mock.patch.object(doctor.time, "monotonic", side_effect=tick):
+                status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.OK, "1 leftover packs"))
+
+    def test_nested_repo_inside_a_repo_is_still_found_when_time_allows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "code/parent/.git/objects/pack").mkdir(parents=True)
+            self._add_pack(home / "code/parent/child", "tmp_pack_nested", 55 * 10**9)
+            (home / "code/parent/link").symlink_to("child")  # the same repo, not a second one
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(status, doctor.FAIL)
+        self.assertIn("1 leftover git tmp_pack files", detail)
+
+    def test_large_leftover_packs_trigger_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._add_pack(home / "code/huge", "tmp_pack_giant", 55 * 10**9)
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(status, doctor.FAIL)
+        self.assertIn("1 leftover git tmp_pack files", detail)
+
+
 if __name__ == "__main__":
     unittest.main()
