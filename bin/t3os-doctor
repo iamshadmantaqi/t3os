@@ -1220,8 +1220,8 @@ def probe_command(target: str) -> List[str]:
                 "-o", "LogLevel=ERROR", target, remote]
     # Copy what sshd gives a non-interactive command, so `local` means the same:
     # systemctl --user needs the runtime folder, and SSH_CLIENT makes Bash read
-    # ~/.bashrc, where the PATH for node and pnpm is. `cd` goes to the home folder: in a
-    # project, Python would import the project's files, such as types.py.
+    # ~/.bashrc, where the PATH for node and pnpm is. `cd /`, because in a project
+    # Python would import the project's files, such as types.py.
     user = pwd.getpwuid(os.getuid())
     path = "/usr/bin:/bin:/usr/sbin:/sbin"
     if platform.system() == "Linux":
@@ -1229,7 +1229,7 @@ def probe_command(target: str) -> List[str]:
     return ["/usr/bin/env", "-i", f"HOME={user.pw_dir}", f"USER={user.pw_name}",
             f"LOGNAME={user.pw_name}", f"SHELL={user.pw_shell}", f"XDG_RUNTIME_DIR=/run/user/{user.pw_uid}",
             "SSH_CLIENT=127.0.0.1 0 22",
-            f"PATH={path}", user.pw_shell, "-c", "cd; " + remote]
+            f"PATH={path}", user.pw_shell, "-c", "cd /; " + remote]
 
 
 def check_host(target: str, source: str) -> dict:
