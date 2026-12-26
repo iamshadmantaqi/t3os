@@ -226,12 +226,14 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
         if first_only:
             return [wid]
         name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True, text=True, timeout=5)
-        geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", wid], env=env, capture_output=True,
-                             text=True, timeout=5)
+        # xdotool getwindowgeometry adds the title bar and border to the position twice.
+        geo = subprocess.run(["xwininfo", "-id", wid], env=env, capture_output=True, text=True,
+                             errors="replace", timeout=5)
         if name.returncode != 0 or geo.returncode != 0:
             continue
-        g = dict(line.split("=", 1) for line in geo.stdout.split())
-        rows.append(f"{wid} {g['X']} {g['Y']} {g['WIDTH']} {g['HEIGHT']} {name.stdout.strip()}")
+        place = re.findall(r"^  (?:Absolute upper-left [XY]|Width|Height): +(-?\d+)$", geo.stdout, re.M)
+        if len(place) >= 4:
+            rows.append(f"{wid} {' '.join(place[-4:])} {name.stdout.strip()}")
     return rows
 
 
