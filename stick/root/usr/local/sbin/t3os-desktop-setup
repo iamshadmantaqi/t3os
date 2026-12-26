@@ -60,8 +60,11 @@ if [[ -f $legacy ]] && grep -Fxq 'DISPLAY=:99' "$legacy"; then
   fi
   sed -i '/^DISPLAY=:99$/d; /^# Agents and the T3 server use the agent screen\.$/d' "$legacy"
 fi
-systemctl --global enable t3os-display.service t3os-wm.service t3os-panel.service \
-  t3os-spaced.service
+# First boot and desktop.sh request the defaults. Updates keep local service choices.
+if [[ ${1:-} == --enable-services ]]; then
+  systemctl --global enable t3os-display.service t3os-wm.service t3os-panel.service \
+    t3os-spaced.service
+fi
 # Google Chrome, for real sign-ins. Its package adds Google's apt repo for updates.
 # Last, so a network that blocks Google still gets everything else.
 # /usr/local/bin/google-chrome is ours and is there before Chrome, so look for Chrome itself.

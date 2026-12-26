@@ -366,9 +366,11 @@ def move(x: int, y: int) -> str:
 def drag(x1: int, y1: int, x2: int, y2: int) -> str:
     """Drag with the left button from (x1, y1) to (x2, y2)."""
     # Openbox starts the drag on the first motion. Give it a second one to move the window.
+    # A drop on a page in Chrome needs three motions over the target. abs() keeps them on screen.
+    end = [arg for x in (abs(x2 - 2), abs(x2 - 1), x2) for arg in ("mousemove", str(x), str(y2), "sleep", "0.02")]
     return mouse(x1, y1, "mousedown", "1", "sleep", "0.02",
                  "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2), "sleep", "0.02",
-                 "mousemove", str(x2), str(y2), "sleep", "0.02", "mouseup", "1")
+                 *end, "mouseup", "1")
 
 
 def type_keys(text: str) -> None:
