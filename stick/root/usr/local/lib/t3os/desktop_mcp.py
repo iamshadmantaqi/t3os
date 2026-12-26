@@ -227,7 +227,8 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
             continue
         if first_only:
             return [wid]
-        name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True, text=True, timeout=5)
+        name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True, text=True,
+                              errors="replace", timeout=5)
         # xdotool getwindowgeometry adds the title bar and border to the position twice.
         geo = subprocess.run(["xwininfo", "-id", wid], env=env, capture_output=True, text=True,
                              errors="replace", timeout=5)

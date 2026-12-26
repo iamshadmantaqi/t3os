@@ -167,6 +167,22 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", run):
             self.assertEqual(server.windows(), "0x40000c 2 -4 604 289 notes")
 
+    def test_one_non_utf8_title_does_not_hide_the_other_windows(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        titles = {"0x1": b"M\xfcller\n", "0x2": "café\n".encode()}
+
+        def run(args, **kwargs):
+            if args[1] == "getwindowname":
+                out = titles[args[2]].decode(errors=kwargs.get("errors", "strict"))
+            else:
+                out = "  Absolute upper-left X:  1\n  Absolute upper-left Y:  2\n  Width: 30\n  Height: 40\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+
+        with mock.patch.object(server, "xprop", side_effect=["window id # 0x1, 0x2", "", ""]), \
+                mock.patch.object(subprocess, "run", run):
+            self.assertEqual(server.windows(), "0x1 1 2 30 40 M\ufffdller\n0x2 1 2 30 40 café")
+
     def test_the_socket_file_of_a_killed_x_server_is_not_a_screen(self):
         server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
