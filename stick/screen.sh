@@ -130,8 +130,8 @@ failed)
     sed -nE 's/^((subiquity_echo|subiquity_event|subiquity_log|curtin_log)\..*)/-t \1/p'); } 2>/dev/null |
     sed -E '/^ +subiquity\//d; s|^subiquity/[^ ]*||' |
     grep -vE "^ *(\+|start:|finish:|running |raise |Command: |Exit code|Reason: |Stdout: |mdadm: |An error occurred)" |
-    grep -vE "returned non-zero|Command execution failure|Unexpected error while running|Stderr: *('')?$|^ *Traceback|before retry" |
-    grep -iE 'error|fail|cannot|can.t|unable|not |no space|denied|missing|invalid' | tail -n 1 |
+    grep -vE "returned non-zero|Command execution failure|Unexpected error while running|Stderr: *('')?$|^ *Traceback|before retry|dmesg\(1\)" |
+    grep -iE 'error|fail|cannot|can.t|unable|not |no such|no space|denied|missing|invalid' | tail -n 1 |
     sed -E 's/^ *(Stderr: *)?//' | tr -d '\033' | cut -c1-300)
   case $at in
   1) code=CHECK-FAILED part="while it checked the disks" ;;

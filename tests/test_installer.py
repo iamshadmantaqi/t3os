@@ -180,11 +180,17 @@ esac
 """)
             journalctl.chmod(0o755)
             env = {"LOG": "", "JOURNAL": tmp, "PATH": f"{tmp}:{os.environ['PATH']}"}
-            Path(tmp, "subiquity_echo.7").write_text("cp: cannot stat 'a.deb'\n  running sh /cdrom/t3os/screen.sh failed\n")
+            Path(tmp, "subiquity_echo.7").write_text("policy-rc.d returned 101, not running 'restart ssh.socket'\n"
+                                                   "install: No such file or directory\n  running sh /cdrom/t3os/screen.sh failed\n")
             for event, shown in (
                 ("subiquity/Install/install: Failed to use fsimage: 'a.squashfs'", "Failed to use fsimage: 'a.squashfs'"),
                 # Our script says more than the event about it.
-                ("subiquity/Install/install: Command execution failure: ['late.sh']", "cp: cannot stat 'a.deb'"),
+                ("subiquity/Install/install: Command execution failure: ['late.sh']", "install: No such file or directory"),
+                # A command of the installer. The last line of mount does not say what is wrong.
+                ("subiquity/Install/install: Unexpected error while running command.\nCommand: ['mount', 'a.squashfs']\n"
+                 "Exit code: 32\nStderr: mount: /tmp/a: bad superblock on /dev/loop7, or other error.\n"
+                 "       dmesg(1) may have more information after failed mount system call.\n        ",
+                 "mount: /tmp/a: bad superblock on /dev/loop7, or other error."),
             ):
                 with self.subTest(event=event):
                     Path(tmp, "subiquity_event.7").write_text(events.format(event))
