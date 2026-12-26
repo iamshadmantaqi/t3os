@@ -1,0 +1,3 @@
+# Apple SSDs on this Samsung AHCI controller (2015 MacBook Pro) get "host bus error" on 4 MiB writes,
+# the default since Linux 6.17, and / turns read-only. 1280 KiB is the default that older kernels used.
+ACTION!="remove", SUBSYSTEM=="block", KERNEL=="sd*", ENV{DEVTYPE}=="disk", ATTRS{vendor}=="0x144d", ATTRS{device}=="0xa801", ATTR{queue/max_sectors_kb}="1280"

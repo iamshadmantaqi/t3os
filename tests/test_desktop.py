@@ -64,6 +64,18 @@ class DesktopTests(unittest.TestCase):
             self.assertIn("SIL OPEN FONT LICENSE", text)
 
     @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
+    def test_hold_stops_when_the_daemon_cannot_create_a_space(self):
+        space = load_space()
+        with mock.patch.object(sys, "argv", ["t3os-space", "hold"]), \
+                mock.patch.object(space, "connect") as connect, \
+                mock.patch.object(space, "request", return_value={"error": "all 40 spaces are in use"}), \
+                mock.patch("builtins.input") as wait, self.assertRaises(SystemExit) as stopped:
+            space.main()
+        self.assertEqual(stopped.exception.code, "all 40 spaces are in use")
+        wait.assert_not_called()
+        connect.return_value.__exit__.assert_called_once()
+
+    @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
     def test_the_menu_lists_the_screens_and_works_without_the_daemon(self):
         space = load_space()
         for live, first in (({"1": "Claude · a&b"}, "1  Claude · a&b"), (OSError(), "None right now")):
@@ -135,6 +147,14 @@ class SpaceDaemonTests(unittest.TestCase):
         self.mocks["subprocess"].run.return_value.stdout = ""
         self.addCleanup(mocks.stop)
 
+    def only(self, numbers: int) -> None:
+        """Leaves this many screen numbers. The real screens of the PC that runs the test do not count."""
+        self.space.MAX, real = numbers, os.path.exists
+        for patch in (mock.patch.object(self.space, "listens", return_value=False),
+                      mock.patch("os.path.exists", lambda p: not str(p).startswith("/tmp/.X11-unix/") and real(p))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         self.space.own_dir()
         with mock.patch("os.getuid", return_value=os.getuid() + 1), self.assertRaises(SystemExit):
@@ -180,14 +200,28 @@ class SpaceDaemonTests(unittest.TestCase):
             spaces.destroy(a)
         self.assertEqual(run(first), default)  # xvfb-run can use the number now
 
+    def test_the_number_of_a_closed_screen_is_given_out_last(self):
+        self.only(3)
+        spaces = self.space.Spaces()
+        a, b = spaces.create("a"), spaces.create("b")
+        spaces.destroy(b)
+        spaces.destroy(a)
+        self.assertNotIn(spaces.create("c"), (a, b))  # unused first
+        self.assertEqual(spaces.create("d"), b)  # then the one free longest
+        self.assertEqual(spaces.create("e"), a)
+        with self.assertRaisesRegex(RuntimeError, "all 3 spaces"):
+            spaces.create("f")
+
     def test_a_new_screen_never_gets_the_files_of_an_old_one(self):
+        self.only(1)  # so the next screen must get the old number
         spaces = self.space.Spaces()
         n = spaces.create("Claude")
         folder = self.home / f".cache/t3os/spaces/{n}"
         (folder / "chrome").mkdir()
         with mock.patch.object(self.space.shutil, "rmtree"):  # as when a file cannot be deleted
             spaces.destroy(n)
-            self.assertNotEqual(spaces.create("Codex"), n)
+            with self.assertRaises(RuntimeError):
+                spaces.create("Codex")
         self.assertEqual(spaces.create("Codex"), n)
         self.assertEqual(list(folder.iterdir()), [])
 
@@ -202,8 +236,17 @@ class SpaceDaemonTests(unittest.TestCase):
     def test_closing_the_newest_screen_does_not_leave_its_number_to_the_session(self):
         spaces = self.space.Spaces()
         spaces.create("Claude", "session")
-        spaces.destroy(spaces.create("Claude", "session"))  # the next agent gets this number
+        spaces.destroy(spaces.create("Claude", "session"))
         self.assertEqual(list(self.by_key.iterdir()), [])
+
+    def test_an_app_goes_on_after_the_command_that_started_it_ends(self):
+        in_space, run = load_space().in_space, self.mocks["subprocess"].run
+        in_space.__globals__["subprocess"] = self.mocks["subprocess"]
+        in_space(1, "bash", "-lc", "code .", unit="t3os-space-1-app.service")
+        in_space(1, "openbox")
+        app, own = (call.args[0] for call in run.call_args_list)
+        self.assertIn("--property=ExitType=cgroup", app[:app.index("--")])
+        self.assertNotIn("--property=ExitType=cgroup", own)
 
     def test_a_number_that_something_else_uses_is_not_given_out(self):
         self.mocks["on_display"].side_effect = lambda n, kept: {4242: "7"} if n == 2 else {}
