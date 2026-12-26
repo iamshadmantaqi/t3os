@@ -78,6 +78,42 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(doctor.shell_node(box), (doctor.OK, "v22.0.0"))
 
 
+class DesktopMcpTests(unittest.TestCase):
+    @unittest.skipIf(sys.version_info < (3, 11), "needs tomllib")
+    def test_codex_settings_are_checked_even_when_claude_works(self):
+        script = "/usr/local/lib/t3os/desktop_mcp.py"
+        settings = ('[mcp_servers.desktop]\ndefault_tools_approval_mode="approve"\n'
+                    f'command = "/usr/bin/python3"\nargs = ["{script}"]\n')
+        box = object.__new__(doctor.Box)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "mcp_tools") as probe:
+            probe.side_effect = lambda command, env: ([], "gone") if "/gone/" in command[0] else (["screenshot"], "")
+            box.home, box.env = Path(tmp), {}
+            server = {"command": "/usr/bin/python3", "args": [script]}
+            (box.home / ".claude.json").write_text(json.dumps({"mcpServers": {"desktop": server}}))
+            (box.home / ".codex").mkdir()
+            for text, status, detail, started in (
+                (settings, doctor.OK, "Claude Code and Codex", 1),
+                (settings.replace("/usr/bin/", ""), doctor.OK, "Claude Code and Codex", 2),
+                (settings.replace("default_", "  default_").replace('["', '["-u", "'), doctor.OK, "Claude Code and Codex", 2),
+                ("", doctor.FAIL, "not set up in Codex", 1),
+                (settings.replace("default_", "# default_"), doctor.FAIL, "Codex asks", 1),
+                (settings + "enabled = false\n", doctor.FAIL, "disabled in Codex", 1),
+                (settings + "enabled = \n", doctor.FAIL, "Codex must start", 1),
+                (settings.replace(f'["{script}"]', "[1]"), doctor.FAIL, "Codex must start", 1),
+                (settings.replace(f'["{script}"]', f'"{script}"'), doctor.FAIL, "Codex must start", 1),
+                (settings.replace("/usr/bin/", "/gone/"), doctor.FAIL, "does not start in Codex: gone", 2),
+                (settings.replace(script, "/other.py"), doctor.FAIL, "Codex must start", 1),
+                (settings.replace("python3", "touch"), doctor.FAIL, "Codex must start", 1),
+            ):
+                with self.subTest(text=text):
+                    (box.home / ".codex/config.toml").write_text(text)
+                    probe.reset_mock()
+                    result = doctor.screen_desktop_mcp(box)
+                    self.assertEqual(result[0], status)
+                    self.assertIn(detail, result[1])
+                    self.assertEqual(probe.call_count, started)
+
+
 class ParserTests(unittest.TestCase):
     def test_parse_etime(self):
         self.assertEqual(doctor.parse_etime("05:09"), 309)
