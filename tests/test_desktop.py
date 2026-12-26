@@ -1,7 +1,6 @@
 """Tests for the look and the small scripts of the agent screens.
 Run: python3 -m unittest discover tests"""
 
-import configparser
 import importlib.machinery
 import importlib.util
 import io
@@ -118,12 +117,12 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual({c for c in issue if ord(c) > 126}, {"█", "■"})
 
     def test_links_from_programs_open_in_our_chrome(self):
-        apps = configparser.ConfigParser()
-        apps.read(ROOT / "etc/xdg/mimeapps.list")
-        for kind in ("x-scheme-handler/http", "x-scheme-handler/https", "text/html"):
-            entry = ROOT / "usr/local/share/applications" / apps["Default Applications"][kind]
-            self.assertRegex(entry.read_text(), r"(?m)^Exec=google-chrome .*--no-first-run")
-        self.assertIn("etc/xdg/mimeapps.list", (STICK / "desktop.sh").read_text())
+        apps = ROOT / "usr/local/share/applications"
+        ours, menu = ((apps / f"{name}.desktop").read_text() for name in ("com.google.Chrome", "t3os-chrome"))
+        command = re.compile(r"^Exec=google-chrome .*--no-first-run.*", re.M)
+        self.assertEqual(command.findall(ours), command.findall(menu))
+        self.assertEqual(len(command.findall(ours)), 1)
+        self.assertNotIn("MimeType", ours)  # it would put Chrome before the other browsers
 
 
 @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")

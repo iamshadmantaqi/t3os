@@ -1,6 +1,0 @@
-# Links and web pages that programs open with xdg-open use our Chrome entry. The one from Google's package
-# stops at a licence dialog on first use, and skips /usr/local/bin/google-chrome.
-[Default Applications]
-x-scheme-handler/http=t3os-chrome.desktop
-x-scheme-handler/https=t3os-chrome.desktop
-text/html=t3os-chrome.desktop
