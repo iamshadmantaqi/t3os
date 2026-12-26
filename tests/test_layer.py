@@ -223,6 +223,13 @@ class LayerTests(unittest.TestCase):
             with self.subTest(zone=zone):
                 self.assertIn("there is no time zone", self.build(**layer, T3OS_TIMEZONE=zone).stderr)
 
+    def test_a_login_name_that_yaml_reads_as_another_type_stays_a_string(self):
+        for user in ("tester", "null", "true", "no", "y"):
+            with self.subTest(user=user):
+                self.assertEqual(self.build(T3OS_LAYER=str(self.tmp / "id.pub"), T3OS_USER=user).returncode, 0)
+                text = (self.cache / "stage/autoinstall.yaml").read_text()
+                self.assertIn(f'\n  username: "{user}"\n', text)
+
     def test_says_which_ssh_keys_it_skips(self):
         keys = self.tmp / "keys"
         keys.write_text('# mine\n\nssh-ed25519 AAAA test\nfrom="10.0.0.0/8" ssh-ed25519 BBBB\n')
