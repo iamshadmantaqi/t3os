@@ -274,9 +274,9 @@ def tool(fn):
 
 def check_screen(d: str, kind: str) -> None:
     try:
-        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=2)
+        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=30)
     except subprocess.TimeoutExpired:
-        raise RuntimeError(f"{kind.capitalize()} screen {d} did not answer X11 within 2 seconds.") from None
+        raise RuntimeError(f"{kind.capitalize()} screen {d} did not answer X11 within 30 seconds.") from None
     if probe.returncode:
         raise RuntimeError(f"Cannot connect to {kind} screen {d}.")
 
