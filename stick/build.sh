@@ -123,12 +123,13 @@ fetch_iso() {
 # one Ubuntu ISO, so it is not for another BASE_ISO. The layer only saves time, so the build
 # goes on when the download fails. A wrong file stops it.
 layer=
+resolve() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 fetch_layer() {
   local hash file=$cache/t3os-packages.squashfs
   if [[ -n ${T3OS_LAYER:-} ]]; then
     [[ $T3OS_LAYER != none ]] || return 0
     [[ -f $T3OS_LAYER && -s $T3OS_LAYER ]] || fail "T3OS_LAYER: there is no file $T3OS_LAYER"
-    layer=$T3OS_LAYER
+    layer=$(resolve "$T3OS_LAYER")
     return
   fi
   [[ -s $here/layer.sha256 && -z ${BASE_ISO:-} ]] || return 0
@@ -141,7 +142,7 @@ fetch_layer() {
       return 0
     }
   fi
-  layer=$file
+  layer=$(resolve "$file")
 }
 if [[ -n ${T3OS_CONFIG:-} ]]; then
   # Parse quotes without running shell commands or expanding $ in SSIDs and hashes.

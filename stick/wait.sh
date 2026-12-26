@@ -63,14 +63,16 @@ while ((SECONDS < 5400)); do
   if [[ -z $address ]]; then
     for found in $("$here/find.sh" 2>/dev/null | cut -d' ' -f1); do
       reply=$(ask "$found" "$@") && ours "$reply" || continue
-      address=$found misses=0
+      address=$found
       say "found PC at $address"
       break
     done
     first=
+  elif ! reply=$(ask "$address" "$@") || ! ours "$reply"; then
+    reply=''
   fi
   if [[ -n $address ]]; then
-    if reply=$(ask "$address" "$@") && ours "$reply"; then
+    if [[ -n $reply ]]; then
       misses=0
       step=$(sed -n 3p <<<"$reply")
       if [[ $step != "$last" ]]; then

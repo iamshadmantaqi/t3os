@@ -30,6 +30,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -695,6 +696,15 @@ def screen_vnc(box: Box) -> Result:
         on = run(["launchctl", "print", "system/com.apple.screensharing"])[0] == 0
         return (OK, "Screen Sharing on") if on else (WARN, "Screen Sharing off: you cannot take over")
     ports = sorted({int(m.group(1)) for m in re.finditer(r":(59\d\d)\s", run(["ss", "-ltnH"])[1])})
+    if 5999 in ports and MANIFEST.exists():
+        # Xvnc can listen on :99 before desktop.sh has set the password.
+        try:
+            info = (box.home / ".config/t3os/vncpasswd").stat()
+            ready = stat.S_ISREG(info.st_mode) and info.st_size > 0
+        except OSError:
+            ready = False
+        if not ready:
+            return WARN, "VNC password file missing or empty: run stick/desktop.sh <name> on the setup computer"
     if ports:
         return OK, "VNC on " + ", ".join(map(str, ports))
     return WARN, "no VNC server: you cannot watch or take over"
@@ -771,12 +781,31 @@ def screen_desktop_mcp(box: Box) -> Result:
     problems = [] if claude else ["not set up in Claude Code"]
     if not codex:
         problems.append("not set up in Codex")
-    elif 'default_tools_approval_mode = "approve"' not in codex.group(1):
+    elif not re.search(r'^\s*default_tools_approval_mode\s*=\s*"approve"', codex.group(1), re.M):
         problems.append("Codex asks at each call, and `codex exec` cannot answer")
+    command = [claude.get("command", "")] + claude.get("args", []) if claude else []
     if claude:
-        tools, error = mcp_tools([claude.get("command", "")] + claude.get("args", []), box.env)
+        tools, error = mcp_tools(command, box.env)
         if "screenshot" not in tools:
             problems.append("the desktop server does not start: " + (error or "no screenshot tool"))
+    if codex and sys.version_info >= (3, 11):  # tomllib. A t3os PC has it
+        import tomllib
+        try:
+            server = tomllib.loads(codex.group(1))
+            codex_command = [server.get("command", ""), *server.get("args", [])]
+            line = " ".join(codex_command)
+        except (TypeError, ValueError):  # Codex cannot read it either
+            server, codex_command, line = {}, [], ""
+        if server.get("enabled") is False:
+            problems.append("disabled in Codex")
+        elif codex_command != command:  # Claude Code's command ran already
+            # Run no other program that the settings name, only a Python with the t3os script.
+            if re.fullmatch(r"(/\S+/)?python[\d.]*( -u)? /usr/local/lib/t3os/desktop_mcp\.py", line):
+                tools, error = mcp_tools(codex_command, box.env)
+                if "screenshot" not in tools:
+                    problems.append("the desktop server does not start in Codex: " + (error or "no screenshot tool"))
+            else:
+                problems.append("Codex must start the desktop server with python3 /usr/local/lib/t3os/desktop_mcp.py")
     return (FAIL, "; ".join(problems)) if problems else (OK, "Claude Code and Codex")
 
 
