@@ -183,16 +183,17 @@ virtual machine on 2026-12-20. Where no real hardware was tested, the text says 
 - **You see:** programs cannot use the card. After you install only the driver,
   `modinfo nvidia` still says `Module nvidia not found`.
 - **Check:** `lspci -nn | grep -i nvidia` prints a line, and `uname -r` starts with 7.3.
-- **Do:** install the driver together with Ubuntu's ready-made modules for Linux 7.3:
+- **Do:** install the driver together with Ubuntu's ready-made modules for Linux 7.0 and 7.3:
 
   ```sh
   sudo apt-get update
-  sudo apt-get install -y linux-image-generic-hwe-26.04-edge linux-modules-nvidia-620-open-generic-hwe-26.04-edge nvidia-driver-620-open
+  sudo apt-get install -y linux-modules-nvidia-620-open-generic linux-modules-nvidia-620-open-generic-hwe-26.04-edge nvidia-driver-620-open
   sudo reboot
   ```
 
-  An automatic update can bring a kernel before its modules. Run this again, and if it
-  still fails, try later. Linux 7.0 has no NVIDIA driver after these commands.
+  An automatic update can bring a kernel before its modules. Run this again, and if
+  `modinfo nvidia` still fails, try later. Until then,
+  [use Linux 7.0](#use-linux-70-instead-of-73).
 - **Open:** nobody has tested this with a real card, or with Secure Boot on.
 
 ### Some Broadcom Wi-Fi cards have no driver
