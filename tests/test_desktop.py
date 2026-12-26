@@ -64,6 +64,18 @@ class DesktopTests(unittest.TestCase):
             self.assertIn("SIL OPEN FONT LICENSE", text)
 
     @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
+    def test_hold_stops_when_the_daemon_cannot_create_a_space(self):
+        space = load_space()
+        with mock.patch.object(sys, "argv", ["t3os-space", "hold"]), \
+                mock.patch.object(space, "connect") as connect, \
+                mock.patch.object(space, "request", return_value={"error": "all 40 spaces are in use"}), \
+                mock.patch("builtins.input") as wait, self.assertRaises(SystemExit) as stopped:
+            space.main()
+        self.assertEqual(stopped.exception.code, "all 40 spaces are in use")
+        wait.assert_not_called()
+        connect.return_value.__exit__.assert_called_once()
+
+    @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
     def test_the_menu_lists_the_screens_and_works_without_the_daemon(self):
         space = load_space()
         for live, first in (({"1": "Claude · a&b"}, "1  Claude · a&b"), (OSError(), "None right now")):

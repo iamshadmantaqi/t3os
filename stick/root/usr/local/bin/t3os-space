@@ -466,7 +466,10 @@ def main() -> None:
               "</openbox_pipe_menu>", sep="\n")
     elif cmd == "hold":
         with connect() as conn:
-            print(request(conn, {"op": "create", "label": "manual test"}))
+            reply = request(conn, {"op": "create", "label": "manual test"})
+            if "error" in reply:
+                sys.exit(reply["error"])
+            print(reply)
             input("Holding the space. Press Enter or Ctrl+C to destroy it. ")
     else:
         print(__doc__.split("\n\n")[-1], file=sys.stderr)
