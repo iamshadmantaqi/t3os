@@ -245,6 +245,12 @@ def info(_: argparse.Namespace) -> None:
         updates = [e for e in entries if e.get("kind") == "updated"]
         since = f"{len(updates)} updates, the last on {str(updates[-1].get('time'))[:10]}" if updates else "no updates"
         print(f"Installed: {str(first.get('time') or 'unknown date')[:10]}, from {label(first)}. Since then: {since}.")
+        for entry in entries[1:]:
+            if entry.get("kind") == "updated":
+                print(f"  Updated to {label(entry)} on {str(entry.get('time'))[:10]}.")
+            elif entry.get("kind") == "update-stopped":
+                # Without the reason: it can have private text, and people post this output.
+                print(f"  Update to {label(entry.get('target') or {})} stopped on {str(entry.get('time'))[:10]}.")
     else:
         now = {}
         print(f"t3os: unknown version. There is no record in {HISTORY}.")
