@@ -13,5 +13,12 @@ new=$(printf 'network:\n  version: 2\n  wifis:\n    %s:\n      dhcp4: true\n    
 file=/etc/netplan/61-t3os-wifi.yaml
 [ "$(cat "$file" 2>/dev/null)" = "$new" ] && exit 0
 umask 077
-printf '%s\n' "$new" >"$file"
+# A typo in wifi.yaml must not replace settings that work, so check the new file by itself first.
+tmp=$(mktemp -d "${file%/*}/.wifi.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/etc/netplan"
+candidate="$tmp/etc/netplan/${file##*/}"
+printf '%s\n' "$new" >"$candidate"
+netplan generate --root-dir "$tmp"
+mv "$candidate" "$file"
 netplan apply
