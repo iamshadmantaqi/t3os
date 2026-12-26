@@ -792,8 +792,8 @@ def screen_desktop_mcp(box: Box) -> Result:
         claude = (json.loads(read(box.home / ".claude.json", "{}")).get("mcpServers") or {}).get("desktop")
     except ValueError:
         claude = None
-    codex = re.search(r"^\[mcp_servers\.desktop\]\n(.*?)(?=^\[|\Z)", read(box.home / ".codex/config.toml"),
-                      re.M | re.S)
+    settings = read(box.home / ".codex/config.toml")
+    codex = re.search(r"^[ \t]*\[mcp_servers\.desktop\][ \t]*(?:#[^\n]*)?\n(.*?)(?=^[ \t]*\[|\Z)", settings, re.M | re.S)
     problems = [] if claude else ["not set up in Claude Code"]
     if not codex:
         problems.append("not set up in Codex")
@@ -807,10 +807,13 @@ def screen_desktop_mcp(box: Box) -> Result:
     if codex and sys.version_info >= (3, 11):  # tomllib. A t3os PC has it
         import tomllib
         try:
-            server = tomllib.loads(codex.group(1))
+            server = tomllib.loads(settings)["mcp_servers"]["desktop"]
+        except tomllib.TOMLDecodeError:  # its text can name private folders
+            return FAIL, "; ".join([*problems, "Codex cannot read ~/.codex/config.toml"])
+        try:
             codex_command = [server.get("command", ""), *server.get("args", [])]
             line = " ".join(codex_command)
-        except (TypeError, ValueError):  # Codex cannot read it either
+        except TypeError:  # Codex cannot read it either
             server, codex_command, line = {}, [], ""
         if server.get("enabled") is False:
             problems.append("disabled in Codex")
