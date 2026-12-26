@@ -28,7 +28,7 @@ case $status in
     color=$yellow_bar title="A STEP FAILED. IT TRIES AGAIN BY ITSELF"
     text="You do not have to do anything yet. Is this still here in 15 minutes? Then give
   your agent a photo of this screen." ;;
-  *incomplete*)
+  incomplete*|"dev tools incomplete"*)
     color=$yellow_bar title="READY, BUT SOMETHING IS MISSING"
     text="The PC works. Give your agent a photo of this screen, and it installs the rest." ;;
   ready*)

@@ -65,11 +65,13 @@ def tailscale_serve(*args: str) -> str:
 
 
 def in_space(n: int, *argv: str, cwd: str | None = None, unit: str | None = None) -> None:
-    """Starts argv on space n's display, inside its slice."""
-    # By default systemd replaces ${VAR} in argv before the program sees it.
+    """Starts argv on space n's display, inside its slice. Only the agent's apps have a `unit`."""
+    # By default systemd replaces ${VAR} in argv before the program sees it. It also stops
+    # an app when its first process ends, and `code .` and `app &` go on without that one.
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",
                     f"--slice=t3os-space-{n}.slice", "-E", f"DISPLAY={display(n)}",
-                    *([f"--working-directory={cwd}"] if cwd else []), *([f"--unit={unit}"] if unit else []),
+                    *([f"--working-directory={cwd}"] if cwd else []),
+                    *([f"--unit={unit}", "--property=ExitType=cgroup"] if unit else []),
                     "--", *argv], check=True)
 
 
@@ -270,6 +272,7 @@ def taken(n: int) -> bool:
 class Spaces:
     def __init__(self) -> None:
         self.live: dict[int, str] = {}  # n -> label
+        self.free = dict.fromkeys(range(1, MAX + 1))  # in the order they became free
         self.keys: dict[int, str] = {}  # n -> agent session key
         self.lock = threading.Lock()
         self.shared: set[int] = set()  # the tailnet can reach these
@@ -277,9 +280,10 @@ class Spaces:
 
     def create(self, label: str, key: str = "") -> int:
         with self.lock:
-            n = next((n for n in range(1, MAX + 1) if n not in self.live and not taken(n)), None)
+            n = next((n for n in self.free if not taken(n)), None)
             if n is None:
                 raise RuntimeError(f"all {MAX} spaces are in use")
+            del self.free[n]
             self.live[n] = label
         try:
             self.start(n, key)
@@ -347,6 +351,7 @@ class Spaces:
             os.remove(f"/tmp/.X11-unix/X{100 + n}")
         with self.lock:
             self.live.pop(n, None)
+            self.free[n] = None  # last in line, because a script can still have this DISPLAY
 
 
 SPACES = Spaces()
@@ -461,7 +466,10 @@ def main() -> None:
               "</openbox_pipe_menu>", sep="\n")
     elif cmd == "hold":
         with connect() as conn:
-            print(request(conn, {"op": "create", "label": "manual test"}))
+            reply = request(conn, {"op": "create", "label": "manual test"})
+            if "error" in reply:
+                sys.exit(reply["error"])
+            print(reply)
             input("Holding the space. Press Enter or Ctrl+C to destroy it. ")
     else:
         print(__doc__.split("\n\n")[-1], file=sys.stderr)
