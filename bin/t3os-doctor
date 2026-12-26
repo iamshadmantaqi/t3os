@@ -151,8 +151,8 @@ def pmset_values(text: str) -> Dict[str, int]:
 def toml_top(text: str, key: str) -> Optional[str]:
     """A top-level string key from a TOML file, without a TOML parser (Python 3.9)."""
     top = re.split(r"^\s*\[", text, maxsplit=1, flags=re.M)[0]
-    match = re.search(rf'^\s*{re.escape(key)}\s*=\s*"([^"]*)"', top, re.M)
-    return match.group(1) if match else None
+    match = re.search(rf"""^\s*{re.escape(key)}\s*=\s*(["'])(.*?)\1""", top, re.M)
+    return match.group(2) if match else None
 
 
 def snapper_subvolumes(config_dir: Path) -> List[str]:

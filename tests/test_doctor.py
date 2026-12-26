@@ -235,6 +235,12 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(doctor.toml_top(text, "sandbox_mode"), "danger-full-access")
         self.assertIsNone(doctor.toml_top(text, "approval_policy"))
 
+    def test_toml_top_reads_single_quoted_codex_settings(self):
+        text = "sandbox_mode = 'danger-full-access'\napproval_policy = 'never' # no prompts\n"
+        self.assertEqual(doctor.toml_top(text, "sandbox_mode"), "danger-full-access")
+        self.assertEqual(doctor.toml_top(text, "approval_policy"), "never")
+        self.assertIsNone(doctor.toml_top("approval_policy = 'never\"", "approval_policy"))
+
     def test_snapper_subvolumes(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "root").write_text('SUBVOLUME="/"\nFSTYPE="btrfs"\n')
