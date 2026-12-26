@@ -19,6 +19,83 @@ the diff does not: why, when to skip it, what it closes, and how to see that it 
 "New installs only" lists changes that an installed box cannot get, such as the disk
 layout.
 
+## v0.0.6
+
+Most of this release comes from people who tried t3os and sent fixes. Agents no longer get in
+each other's way: windows, Chrome pages, tmux sessions and shared ports stay with the agent
+that they belong to. Typed text keeps letters such as `é`, the red screen of a failed install
+shows the real error, and the network works in Hyper-V.
+
+### On a box you already have
+
+**own-screens: an agent never gets the windows, the Chrome page or the port of another one**
+- Why: screens use the numbers `:101` to `:140` again and again. The shells of the last agent
+  could still use a number, so its apps opened on the screen of the next one. Chrome from a
+  command opened on the screen where Chrome ran first. When several screens opened or closed at
+  once, some were not shared on the tailnet, or stayed shared. And the end of one screen also
+  stopped agents that this agent had started, and the tmux sessions of everybody
+- Do: install `/usr/local/bin/t3os-space`, `/usr/local/bin/google-chrome` and
+  `/usr/local/share/applications/t3os-chrome.desktop`. When no agent uses a screen, run
+  `systemctl --user restart t3os-spaced`. Tell the user that Chrome from a command no longer has
+  the sign-ins from the main screen: each agent screen has its own profile, as with `open_url`
+- Restarts: the screen service, which closes every agent screen and its apps
+- Check: `grep -c 'def listens' /usr/local/bin/t3os-space` and
+  `grep -c 'cache/t3os/spaces' /usr/local/bin/google-chrome` both print `1`
+
+**desktop-tools: five fixes in the tools for agent screens**
+- Why: `type_text` lost letters such as `é` at random and still answered `ok`. `key` answered
+  `ok` for names that it does not know, such as `Enter`. `windows` gave a position that was too
+  low by the title bar. `screen_info` gave a tailnet address that nobody could open when
+  Tailscale did not share the screen, and named a shared screen (`T3OS_DISPLAY`) that did not run
+- Do: install `/usr/local/lib/t3os/desktop_mcp.py`
+- Restarts: nothing (only new agent sessions pick up the change)
+- Check: `grep -cE 'def (type_with_spare_keys|shared_on_tailnet|check_screen)' /usr/local/lib/t3os/desktop_mcp.py`
+  prints `3`
+
+**web-pages: agents test web pages in a headless browser**
+- Why: agents opened plain web pages with the desktop tools, which is slower. They still use the
+  screen for a login, or when the user wants to watch
+- Do: install `/etc/t3os/AGENTS.md`, then run `sudo t3os-desktop-setup` to give Codex the new text
+- Restarts: nothing (only new agent sessions read it)
+- Check: `grep -c 'headless Chrome' /etc/t3os/AGENTS.md /etc/codex/managed_config.toml` prints a
+  number above 0 for both files
+
+**go-cargo-path: programs from `go install` and `cargo install` are found**
+- Why: `~/go/bin` and `~/.cargo/bin` were not in PATH, so a program that installed fine
+  was "command not found". Do not run `t3os-firstboot` again for this
+- Do: as the user, run
+  `sed -i '/^export PATH="\$HOME\/\.local\/bin:\$HOME\/\.local\/share\/vite-plus\/bin:/s|\$HOME/\.local/bin:|&$HOME/.cargo/bin:$HOME/go/bin:|' ~/.bashrc`
+- Only when: `grep -c '^export PATH=.*HOME/.cargo/bin.*HOME/go/bin' ~/.bashrc` prints `0`. If
+  the user changed the PATH line, add what is missing by hand
+- Restarts: nothing. New shells and new SSH sessions have it
+- Check: `bash -lc 'echo "$PATH"'` shows `/.cargo/bin` and `/go/bin`
+
+**doctor-checks: the doctor looks at the VNC password and at Codex, and hides more names**
+- Why: it said that you can watch the screen when the VNC password was missing. A Codex entry for
+  the desktop tools that was disabled or broken passed as long as Claude Code worked. And a report
+  could still have the user name and the project name in the name of a Claude Code folder
+- Do: install `/usr/local/bin/t3os-doctor`
+- Restarts: nothing
+- Check: `t3os doctor` shows no new problem for `screen.vnc` and `screen.desktop-mcp`. If
+  `desktop-mcp` names Codex, correct `[mcp_servers.desktop]` in `~/.codex/config.toml`
+
+**guide-withdrawn: `t3os guide` never shows advice from a withdrawn release**
+- Why: with no network, or after a failed download, it could show the guide of a release that was
+  taken back
+- Do: install `/usr/local/bin/t3os`
+- Restarts: nothing
+- Check: `grep -c 'never a withdrawn one' /usr/local/bin/t3os` prints `1`
+
+### New installs only
+
+- **The red screen shows the real error:** when Ubuntu's installer itself breaks, the screen no
+  longer says "No error text".
+- **Hyper-V:** the network works there, because t3os also uses network cards with names such as
+  `eth0`.
+- **`wait.sh` and `find.sh`:** `wait.sh` no longer loses the first answer of the PC, and `find.sh`
+  finds a PC over Tailscale when the setup computer has no other network.
+- **A link as package layer:** `build.sh` puts the file on the installer, not the link.
+
 ## v0.0.5
 
 Two fixes from a security review. SSH keeps passwords off even when another settings
