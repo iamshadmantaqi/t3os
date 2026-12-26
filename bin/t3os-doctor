@@ -151,8 +151,8 @@ def pmset_values(text: str) -> Dict[str, int]:
 def toml_top(text: str, key: str) -> Optional[str]:
     """A top-level string key from a TOML file, without a TOML parser (Python 3.9)."""
     top = re.split(r"^\s*\[", text, maxsplit=1, flags=re.M)[0]
-    match = re.search(rf'^\s*{re.escape(key)}\s*=\s*"([^"]*)"', top, re.M)
-    return match.group(1) if match else None
+    match = re.search(rf"""^\s*{re.escape(key)}\s*=\s*(["'])(.*?)\1""", top, re.M)
+    return match.group(2) if match else None
 
 
 def snapper_subvolumes(config_dir: Path) -> List[str]:
@@ -255,6 +255,8 @@ def boot_sleep(box: Box) -> Result:
     if box.linux:
         targets = ["sleep", "suspend", "hibernate", "hybrid-sleep"]
         states = run(["systemctl", "is-enabled"] + [t + ".target" for t in targets])[1].split()
+        if len(states) != len(targets):
+            return WARN, "cannot read the state of every sleep target"
         unmasked = [t for t, s in zip(targets, states) if s != "masked"]
         return (WARN, "not masked: " + ", ".join(unmasked)) if unmasked else (OK, "sleep targets masked")
     sleep = box.pmset.get("sleep", -1)
@@ -1286,6 +1288,7 @@ def masker(box: str, names, user: str, private=()) -> Callable[[str], str]:
     rules += [(r"[\w.-]+\.ts\.net", box + ".TAILNET"), (r"/(?:home|Users)/[^/\s'\",;]+", "~"),
               (r"[\w.+-]+@[\w.-]+", f"USER@{box}"), (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "IP"),
               (r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b", "MAC"),
+              (r"\b(en|wl|ww)x[0-9a-f]{12}\b", r"\1xMAC"),  # names that systemd makes from the MAC
               (r"\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){3,7}\b", "IP")]
     # The name of a project is private too.
     rules.append((rf"(~/(?:{'|'.join(CODE_ROOTS)}|\.t3/worktrees))/[^\s'\",;:)]+", r"\1/[redacted]"))

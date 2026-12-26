@@ -231,10 +231,25 @@ class ParserTests(unittest.TestCase):
         text = " sleep                1 (sleep prevented by Amphetamine, powerd)\n SleepDisabled\t\t1\n womp 0\n"
         self.assertEqual(doctor.pmset_values(text), {"sleep": 1, "SleepDisabled": 1, "womp": 0})
 
+    def test_sleep_needs_a_state_for_each_target(self):
+        box = object.__new__(doctor.Box)
+        box.linux = True
+        # is-enabled exits nonzero even when every target is masked.
+        for rc, states, status in ((None, "", doctor.WARN), (1, "masked\n" * 3, doctor.WARN),
+                                   (1, "masked\n" * 4, doctor.OK), (0, "masked\n" * 3 + "static\n", doctor.WARN)):
+            with self.subTest(states=states), mock.patch.object(doctor, "run", return_value=(rc, states, "")):
+                self.assertEqual(doctor.boot_sleep(box)[0], status)
+
     def test_toml_top_ignores_keys_inside_sections(self):
         text = 'model = "x"\nsandbox_mode = "danger-full-access"\n[profiles.safe]\napproval_policy = "never"\n'
         self.assertEqual(doctor.toml_top(text, "sandbox_mode"), "danger-full-access")
         self.assertIsNone(doctor.toml_top(text, "approval_policy"))
+
+    def test_toml_top_reads_single_quoted_codex_settings(self):
+        text = "sandbox_mode = 'danger-full-access'\napproval_policy = 'never' # no prompts\n"
+        self.assertEqual(doctor.toml_top(text, "sandbox_mode"), "danger-full-access")
+        self.assertEqual(doctor.toml_top(text, "approval_policy"), "never")
+        self.assertIsNone(doctor.toml_top("approval_policy = 'never\"", "approval_policy"))
 
     def test_snapper_subvolumes(self):
         with tempfile.TemporaryDirectory() as tmp:

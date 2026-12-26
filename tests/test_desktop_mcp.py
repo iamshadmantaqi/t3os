@@ -55,11 +55,11 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run") as run:
             run.return_value = subprocess.CompletedProcess([], 0)
             self.assertEqual(server.screen_info(), "Shared screen DISPLAY=:99.")
-            run.assert_called_once_with(["xdpyinfo", "-display", ":99"], capture_output=True, timeout=2)
+            run.assert_called_once_with(["xdpyinfo", "-display", ":99"], capture_output=True, timeout=30)
             run.return_value = subprocess.CompletedProcess([], 1)
             with self.assertRaisesRegex(RuntimeError, "Cannot connect to shared screen :99"):
                 server.screen_info()
-            run.side_effect = subprocess.TimeoutExpired("xdpyinfo", 2)
+            run.side_effect = subprocess.TimeoutExpired("xdpyinfo", 30)
             with self.assertRaisesRegex(RuntimeError, "Shared screen :99 did not answer X11"):
                 server.screen_info()
 

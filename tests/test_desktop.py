@@ -207,6 +207,14 @@ systemctl() {
         # The console font of the box has these two and no half blocks.
         self.assertEqual({c for c in issue if ord(c) > 126}, {"█", "■"})
 
+    def test_links_from_programs_open_in_our_chrome(self):
+        apps = ROOT / "usr/local/share/applications"
+        ours, menu = ((apps / f"{name}.desktop").read_text() for name in ("com.google.Chrome", "t3os-chrome"))
+        command = re.compile(r"^Exec=google-chrome .*--no-first-run.*", re.M)
+        self.assertEqual(command.findall(ours), command.findall(menu))
+        self.assertEqual(len(command.findall(ours)), 1)
+        self.assertNotIn("MimeType", ours)  # it would put Chrome before the other browsers
+
 
 @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
 class SpaceDaemonTests(unittest.TestCase):
@@ -217,6 +225,7 @@ class SpaceDaemonTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
+        self.space.x_socket = lambda n: f"{tmp.name}/X{100 + n}"
         self.by_key = self.home / "by-key"
         mocks = mock.patch.multiple(space, DIR=tmp.name, SOCK=f"{tmp.name}/ctl.sock", BY_KEY=str(self.by_key),
                                     HOME=tmp.name, sweep=mock.DEFAULT, in_space=mock.DEFAULT, subprocess=mock.DEFAULT,
@@ -228,11 +237,8 @@ class SpaceDaemonTests(unittest.TestCase):
 
     def only(self, numbers: int) -> None:
         """Leaves this many screen numbers. The real screens of the PC that runs the test do not count."""
-        self.space.MAX, real = numbers, os.path.exists
-        for patch in (mock.patch.object(self.space, "listens", return_value=False),
-                      mock.patch("os.path.exists", lambda p: not str(p).startswith("/tmp/.X11-unix/") and real(p))):
-            patch.start()
-            self.addCleanup(patch.stop)
+        self.space.MAX = numbers
+        self.space.listens = lambda n: False
 
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         self.space.own_dir()
@@ -333,6 +339,16 @@ class SpaceDaemonTests(unittest.TestCase):
             ports = {1: program.getsockname()[1]}
             with mock.patch.object(self.space, "port", lambda n: ports.get(n, 0)):  # 0: any free port
                 self.assertEqual(self.space.Spaces().create("Claude"), 3)
+
+    @unittest.skipUnless(sys.platform == "linux", "abstract Unix sockets need Linux")
+    def test_an_x_server_can_use_a_number_without_a_socket_file(self):
+        self.only(2)
+        spaces = self.space.Spaces()
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind("\0" + self.space.x_socket(1))
+            server.listen()
+            self.assertEqual(spaces.create("first"), 2)
+        self.assertEqual(spaces.create("second"), 1)
 
     def test_the_tailnet_gets_the_open_screens_and_no_others(self):
         shared = {"5911": {"TCPForward": "localhost:5911"},  # from a daemon that crashed
