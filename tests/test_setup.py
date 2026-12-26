@@ -282,7 +282,7 @@ sed 1d "answer$n"
                            "192.0.2.9\nbuild-1\nbox\nready: ssh sam@box\n", "192.0.2.9\nbuild-1\nbox\nready: ssh sam@box\nrestarted\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         said = [line.split("min  ")[-1] for line in result.stdout.splitlines()]
-        for text in ("installing packages", "ready: ssh sam@box"):
+        for text in ("first boot pending", "installing packages", "ready: ssh sam@box"):
             self.assertEqual(said.count(text), 1, said)
         self.assertEqual(said[-1], "ready: 192.0.2.9")
 
@@ -292,7 +292,7 @@ sed 1d "answer$n"
                            ("dev tools incomplete (see tools.log): ssh sam@box", 2), ("installing Codex", 2)):
             with self.subTest(step=step):
                 answer = f"192.0.2.5\nbuild-1\nbox\n{step}\nrestarted\n"
-                result = self.wait(answer, answer)
+                result = self.wait(answer)
                 self.assertEqual(result.returncode, code, result.stdout)
                 self.assertIn(step, result.stdout.splitlines()[-2])
                 self.assertEqual(result.stdout.splitlines()[-1], "ready: 192.0.2.5")
