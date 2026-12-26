@@ -227,6 +227,24 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertTrue(path.exists())
             self.assertFalse(server.answers(str(path)))
 
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_apps_still_open_after_the_session_folder_is_removed(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve() / "worktree"
+            work.mkdir()
+            os.chdir(work)
+            work.rmdir()
+            with mock.patch.object(server, "owned", return_value=False), \
+                    mock.patch.object(server, "daemon", return_value={"n": 1, "display": ":101"}) as daemon:
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], "/")
+                work.mkdir()  # the branch with this folder is back
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], str(work))
+
     def test_function_keys_are_sent_by_keycode_because_xdotool_adds_alt_to_their_names(self):
         server = load_server()
         calls = []

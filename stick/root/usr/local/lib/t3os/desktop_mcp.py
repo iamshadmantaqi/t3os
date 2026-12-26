@@ -138,6 +138,18 @@ def answers(path: str) -> bool:
     return True
 
 
+def folder() -> str:
+    """The session's working directory, or / while it does not exist. Not the home folder:
+    a command with a relative path must not change a file there."""
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        # The agent removed its worktree, or left a branch and came back. Then there is a new
+        # folder with the same path, but this process is still in the old one.
+        path = os.readlink("/proc/self/cwd").removesuffix(" (deleted)")
+        return path if os.path.isdir(path) else "/"
+
+
 def display() -> str:
     """This session's display. Creates its space on first use."""
     if SHARED_DISPLAY:
@@ -152,7 +164,7 @@ def display() -> str:
             with open(f"/proc/{os.getppid()}/comm") as f:
                 agent = f.read().strip()
             space.update(daemon({"op": "create", "key": session["key"],
-                                 "label": f"{agent.capitalize()} · {os.path.basename(os.getcwd())}"}))
+                                 "label": f"{agent.capitalize()} · {os.path.basename(folder()) or '/'}"}))
             if old:
                 notices.append(f"Your old screen is gone. You now have a new empty screen, "
                                f"DISPLAY={space['display']}. Start your apps again on "
@@ -199,7 +211,7 @@ def spawn(args: list[str]) -> str:
     display()
     with lock:
         unit = f"t3os-space-{space['n']}-{uuid.uuid4().hex[:8]}.service"
-        daemon({"op": "run", "argv": args, "cwd": os.getcwd(), "unit": unit})
+        daemon({"op": "run", "argv": args, "cwd": folder(), "unit": unit})
     return unit
 
 
