@@ -499,6 +499,13 @@ class DoctorTests(unittest.TestCase):
         plain = "tool --home-dir /srv -home, the user-home-page"
         self.assertEqual(clean(plain), plain)
 
+    def test_mask_hides_the_mac_address_in_the_name_of_a_network_adapter(self):
+        clean = doctor.masker("box", {"attic"}, "octocat")
+        self.assertEqual(clean("r8152 2-1:1.0 enx00005e005301: renamed from eth0\n    altname wlx00005e005302"),
+                         "r8152 2-1:1.0 enxMAC: renamed from eth0\n    altname wlxMAC")
+        plain = "enp3s0 wlp2s0 enx00aa eth0"
+        self.assertEqual(clean(plain), plain)
+
 
 if __name__ == "__main__":
     unittest.main()
