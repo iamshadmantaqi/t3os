@@ -232,7 +232,8 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
         if name.returncode != 0 or geo.returncode != 0:
             continue
         place = re.findall(r"^  (?:Absolute upper-left [XY]|Width|Height): +(-?\d+)$", geo.stdout, re.M)
-        rows.append(f"{wid} {' '.join(place[-4:])} {name.stdout.strip()}")
+        if len(place) >= 4:
+            rows.append(f"{wid} {' '.join(place[-4:])} {name.stdout.strip()}")
     return rows
 
 
