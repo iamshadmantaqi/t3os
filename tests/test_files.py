@@ -56,6 +56,13 @@ class FileTests(unittest.TestCase):
             for path in (ROOT / folder).iterdir():
                 self.assertTrue(path.stat().st_mode & 0o100, path)
 
+    def test_background_job_command_keeps_shell_variables(self):
+        # Without the option, systemd empties ${VAR} before the shell of the job sees it.
+        commands = re.findall(r"`(systemd-run [^`]*)`", (ROOT / "etc/t3os/AGENTS.md").read_text())
+        self.assertTrue(commands)
+        for command in commands:
+            self.assertIn("--expand-environment=no", command.split())
+
     def test_every_link_to_this_repo_is_the_right_one(self):
         """With a wrong address, `t3os` and the doctor never see a new release."""
         repo, owners = STICK.parent, {}
