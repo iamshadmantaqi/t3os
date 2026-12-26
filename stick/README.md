@@ -32,9 +32,12 @@ This page is the reference for people who want to know or change how it works.
 
 ## Settings
 
-Put them in a file and name it in `T3OS_CONFIG`, one `KEY=value` for each line.
-You can also set them as environment variables, which win over the file. Use
-absolute paths, `~/` or `$HOME/`. Quote values with spaces or `#`.
+Put one `KEY=value` per line in the file named by `T3OS_CONFIG`. Quote values
+with spaces or `#`. In this file, the builder accepts absolute paths and expands
+`~/` and `$HOME/` even inside quotes, so `T3OS_LAYER="~/my layer"` works.
+
+Environment variables override the file. Bash leaves a quoted `~` unchanged,
+so run `T3OS_LAYER="$HOME/my layer" stick/build.sh` to use the same path.
 
 | Setting | Meaning | Default |
 |---|---|---|

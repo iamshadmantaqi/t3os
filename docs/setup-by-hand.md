@@ -232,6 +232,7 @@ keys and passwords.
 
 We tested this with QEMU and KVM on Linux, also with the disk and CD drive that Proxmox
 uses by default. It also works in Hyper-V: Generation 2, static memory, an External virtual
-switch, and Secure Boot with the template `Microsoft UEFI Certificate Authority`. We did not
-test VirtualBox or VMware. A Mac with Apple silicon does not work, because it has another
-kind of processor.
+switch, and Secure Boot with the template `Microsoft UEFI Certificate Authority`. It also
+works in VMware ESXi 8: UEFI with Secure Boot off, PVSCSI disk, VMXNET3 network, and a SATA
+CD drive. We did not test VirtualBox. A Mac with Apple silicon does not work, because it has
+another kind of processor.
