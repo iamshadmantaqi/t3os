@@ -473,6 +473,18 @@ wait $two
                 self.assertEqual((result.returncode, Path(tmp, "done").exists(), Path(tmp, "retry").exists()),
                                  (0, True, False) if done else (1, False, True), result.stderr)
 
+    def test_a_name_with_the_word_incomplete_does_not_make_the_ready_screen_yellow(self):
+        console = (STICK / "root/usr/local/lib/t3os/console").read_text() \
+            .replace("/etc/issue", "issue").replace("/usr/local/lib/t3os/release", "echo test")
+        rest = "ssh sam@incomplete-box (no Tailscale key on the stick: local network only)"
+        for status, title in (
+                (f"ready: {rest}", "42m  READY "),
+                (f"incomplete, desktop failed (see /var/lib/t3os/desktop.log): {rest}", "43m  READY, BUT SOMETHING IS MISSING "),
+                (f"dev tools incomplete (see /var/lib/t3os/tools.log): {rest}", "43m  READY, BUT SOMETHING IS MISSING ")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                subprocess.run(["bash", "-c", console, "console", status], cwd=tmp, check=True)
+                self.assertIn(title, Path(tmp, "issue").read_text())
+
     def test_the_ping_says_only_that_an_install_finished(self):
         text = (STICK / "root/usr/local/sbin/t3os-firstboot").read_text()
         ping = "count_install() {" + text.split("\ncount_install() {", 1)[1].split("\nEOF\n}\n", 1)[0] + "\nEOF\n}\n"
