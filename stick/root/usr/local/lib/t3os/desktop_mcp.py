@@ -270,6 +270,15 @@ def tool(fn):
     return fn
 
 
+def check_screen(d: str, kind: str) -> None:
+    try:
+        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=2)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{kind.capitalize()} screen {d} did not answer X11 within 2 seconds.") from None
+    if probe.returncode:
+        raise RuntimeError(f"Cannot connect to {kind} screen {d}.")
+
+
 def shared_on_tailnet(port: int) -> bool:
     # The daemon retries failed forwards when other screens open or close.
     try:
@@ -286,15 +295,11 @@ def screen_info() -> str:
     It returns DISPLAY and how a person can watch the screen. The reply also
     tells you how shell commands reach this screen."""
     if SHARED_DISPLAY:
+        check_screen(SHARED_DISPLAY, "shared")
         return f"Shared screen DISPLAY={SHARED_DISPLAY}."
     s = current()
     d, host, port = s["display"], os.uname().nodename, s["port"]
-    try:
-        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=2)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"Private screen {d} did not answer X11 within 2 seconds.") from None
-    if probe.returncode:
-        raise RuntimeError(f"Cannot connect to private screen {d}.")
+    check_screen(d, "private")
     shell = f'Run `echo "$DISPLAY"` in the next shell. If it differs, prefix GUI commands with DISPLAY={d}.'
     if shared_on_tailnet(port):
         watch = f"To watch: vnc://{host}:{port} on the tailnet (without one, SSH tunnel to port {port})"
