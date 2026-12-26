@@ -64,6 +64,19 @@ class OrphanTests(unittest.TestCase):
         self.assertEqual(orphans("11", "12", "13"), (doctor.WARN, "2 orphan dev servers, oldest 2 days"))
 
 
+class GitPackTests(unittest.TestCase):
+    def test_a_pack_renamed_during_the_scan_does_not_hide_other_packs(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "CODE_ROOTS", ("code",)):
+            box = mock.Mock(home=Path(tmp))
+            packs = box.home / "code/project/.git/objects/pack"
+            packs.mkdir(parents=True)
+            files = [packs / f"tmp_pack_{name}" for name in ("one", "gone", "two")]
+            files[0].touch()
+            files[2].touch()
+            with mock.patch.object(Path, "glob", return_value=files):
+                self.assertEqual(doctor.limits_git_tmp_packs(box), (doctor.OK, "2 leftover packs"))
+
+
 class ShellTests(unittest.TestCase):
     def test_node_on_the_path_can_fail_to_start(self):
         with tempfile.TemporaryDirectory() as tmp:
