@@ -162,6 +162,7 @@ class DesktopMcpTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "needs /proc")
     def test_apps_still_open_after_the_session_folder_is_removed(self):
         server = load_server()
+        server.SHARED_DISPLAY = None
         self.addCleanup(os.chdir, os.getcwd())
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve() / "worktree"
