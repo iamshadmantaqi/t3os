@@ -255,6 +255,8 @@ def boot_sleep(box: Box) -> Result:
     if box.linux:
         targets = ["sleep", "suspend", "hibernate", "hybrid-sleep"]
         states = run(["systemctl", "is-enabled"] + [t + ".target" for t in targets])[1].split()
+        if len(states) != len(targets):
+            return WARN, "cannot read the state of every sleep target"
         unmasked = [t for t, s in zip(targets, states) if s != "masked"]
         return (WARN, "not masked: " + ", ".join(unmasked)) if unmasked else (OK, "sleep targets masked")
     sleep = box.pmset.get("sleep", -1)
