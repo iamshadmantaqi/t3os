@@ -562,13 +562,16 @@ def update(args: argparse.Namespace) -> None:
         newest = newest_release()
         if not newest:
             raise Stop("GitHub did not answer, so there is no release to update to. Nothing was recorded.")
+        if args.text is not None and args.text != newest.commit:
+            raise Stop(f"The newest release is {newest.version} ({newest.commit}). Its commit differs from NEW. "
+                       "Nothing was recorded. Run t3os update again and review the changes.")
         if newest.commit == now.get("commit"):
             raise Stop(f"This PC already runs {newest}. Nothing was recorded.")
         if number(newest.version) < number(now.get("version")):
             raise Stop(f"{newest} is older than this PC. Nothing was recorded.")
         line.update(kind="update-started", target=newest._asdict())
     elif not start:
-        raise Stop("No update is open. Run this first: t3os update start")
+        raise Stop("No update is open. Run t3os update and follow the instructions.")
     elif args.action == "stopped":
         if not args.text:
             raise Stop('Say what is done, what is left, and why: t3os update stopped "<text>"')
@@ -579,6 +582,8 @@ def update(args: argparse.Namespace) -> None:
     if args.action != "start":  # an agent can die in the middle, and then the next session must hear about it
         notice_state(told=time.time())
     print(f"{test_note()}Recorded: {line['kind']}. This PC runs {label(line)}.")
+    if args.action == "start":
+        print(f"Update target: {newest.version} ({newest.commit}).")
 
 
 def done_line(now: dict, start: dict) -> dict:
@@ -716,7 +721,8 @@ def parse(argv: List[str]) -> argparse.Namespace:
     sub = verbs.add_parser("update", help="what a newer release changes, and the record of an update")
     sub.add_argument("action", nargs="?", default="show", choices=("show", "told", "start", "done", "stopped", "declined"),
                      help="record a step. `told`: your user knows about the release. `done` reads JSON on stdin. Without one: show the changes and the instructions")
-    sub.add_argument("text", nargs="?", default="", help="the reason for `stopped`, the version for `declined`")
+    sub.add_argument("text", nargs="?",
+                     help="the full NEW commit for `start`, the reason for `stopped`, the version for `declined`")
     sub.add_argument("--notice", action="store_true", help=argparse.SUPPRESS)
     sub.set_defaults(run=update)
     verbs.add_parser("doctor", help="check this PC. Changes nothing")
