@@ -305,10 +305,11 @@ def screenshot():
     """Take a screenshot of the full screen (1440x900). Other tools use the
     pixel coordinates of this image. The bar at the bottom names the open
     windows. The one with a pink line gets the keys that you type."""
+    s = None if SHARED_DISPLAY else current()
     image = Image(run("import", "-window", "root", "png:-"))
-    if SHARED_DISPLAY:
+    if s is None:
         return image
-    d = display()
+    d = s["display"]
     hint = ""
     try:
         if not app_windows(d, first_only=True):
@@ -316,6 +317,8 @@ def screenshot():
                     f"Check that the app started with DISPLAY={d}.")
     except Exception:  # the hint is optional; never fail the screenshot
         pass
+    if current() != s:  # a new screen can have the same number, but not the same connection
+        raise RuntimeError(told("The screen was replaced during the screenshot. Take a new screenshot."))
     note = told(hint).strip()
     return [image, note] if note else image
 

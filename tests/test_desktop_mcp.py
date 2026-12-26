@@ -175,6 +175,31 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", run):
             self.assertEqual(server.windows(), "0x40000c 2 -4 604 289 notes")
 
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_screenshot_fails_when_its_screen_is_replaced_during_it(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        alive, dies = [True], [False]  # the X server, and whether it dies after the next capture
+
+        def run(*args: str) -> bytes:
+            server.display()
+            if dies.pop():
+                alive[0] = False
+            dies.append(False)
+            return b"png"
+
+        def daemon(msg: dict) -> dict:
+            alive[0] = True
+            return {"n": 1, "display": ":101", "conn": object()}  # the old number can be free again
+
+        with mock.patch.multiple(server, run=run, daemon=daemon, drop=server.space.clear, owned=lambda: True,
+                                 answers=lambda path: alive[0], app_windows=lambda *a, **k: ["0x1"]):
+            server.display()
+            dies[0] = True
+            with self.assertRaisesRegex(RuntimeError, "(?s)replaced.*old screen is gone"):
+                server.screenshot()
+            self.assertEqual(server.screenshot().data, b"png")
+
     def test_one_non_utf8_title_does_not_hide_the_other_windows(self):
         server = load_server()
         server.SHARED_DISPLAY = ":101"
