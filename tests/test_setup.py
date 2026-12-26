@@ -147,6 +147,37 @@ PATH=/nonexistent
 
 
 class NetworkTests(unittest.TestCase):
+    def test_bad_wifi_never_reaches_netplan_at_boot(self):
+        script = (STICK / "root/usr/local/sbin/t3os-wifi").read_text()
+        script = script.replace("/sys/class/net", "net").replace("/etc/t3os/", "./")
+        script = script.replace("file=/etc/netplan/", "file=./")
+        mocks = r"""
+udevadm() { :; }
+netplan() {
+    echo "$1"
+    if [ "$1" = generate ]; then
+        [ "$2" = --root-dir ] && grep -q 'long enough' "$3/etc/netplan/61-t3os-wifi.yaml"
+    fi
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            def boot(password, success=True):
+                Path(tmp, "wifi.yaml").write_text(
+                    f'      access-points:\n        "Home":\n          password: "{password}"\n')
+                result = subprocess.run(["sh", "-c", mocks + script], cwd=tmp, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                return result.stdout.splitlines()
+
+            Path(tmp, "net/wlan0").mkdir(parents=True)
+            live = Path(tmp, "61-t3os-wifi.yaml")
+            self.assertEqual(boot("short77", False), ["generate"])
+            self.assertFalse(live.exists())
+            self.assertEqual(boot("long enough"), ["generate", "apply"])
+            good = live.read_text()
+            self.assertEqual(boot("long enough"), [])
+            self.assertEqual(boot("short77", False), ["generate"])
+            self.assertEqual(live.read_text(), good)
+
     def test_filtered_ping_and_prolonged_outage(self):
         script = (STICK / "root/usr/local/sbin/net-watchdog").read_text()
         script = script.replace("/run/net-watchdog.count", "count")
