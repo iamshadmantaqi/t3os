@@ -98,7 +98,8 @@ Fix the problem and comment on the PR, or open a focused replacement PR that lin
 
 ```sh
 python3 -m unittest discover tests
-git ls-files '*.sh' | xargs shellcheck --severity=warning
+git grep -lIE '^(#!.*(/|[[:space:]])(ba|da)?sh([[:space:]]|$)|# shellcheck shell=)' | xargs shellcheck --severity=warning --exclude=SC2010
+tests/private-check.sh
 ```
 
 A change to what the installer or first boot does needs the full install test,
