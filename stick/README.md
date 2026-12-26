@@ -179,6 +179,8 @@ First boot compares the clock with `https://pkgs.tailscale.com` and corrects it.
 accepts an expired certificate, but still checks who signed it and for which host.
 After that, chrony keeps the time from the servers of Ubuntu and Cloudflare.
 
+On a restricted network, allow outbound UDP 123 (NTP) and TCP 4460 (NTS) to them.
+
 ## Memory
 
 Firmware can keep memory for a built-in GPU. One PC with a Ryzen AI Max+ 395 kept

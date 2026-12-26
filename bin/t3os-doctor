@@ -331,6 +331,18 @@ def boot_clock(box: Box) -> Result:
     return WARN, "no time reference reachable"
 
 
+@check("boot", "time-sync", linux_only=True)
+def boot_time_sync(box: Box) -> Result:
+    # First boot can set the clock close enough to pass boot.clock even without NTP.
+    rc, out, _ = run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], timeout=3)
+    if rc != 0 or out.strip() not in ("yes", "no"):
+        return SKIP, "cannot read clock synchronization status"
+    if out.strip() == "no":
+        return WARN, ("clock not synchronized yet. Retry, then check journalctl -u chrony "
+                      "and outbound UDP 123 (NTP) and TCP 4460 (NTS)")
+    return OK, "clock synchronized"
+
+
 @check("boot", "tailscale")
 def boot_tailscale(box: Box) -> Result:
     # The macOS app binary crashes when started through a symlink, so resolve it.

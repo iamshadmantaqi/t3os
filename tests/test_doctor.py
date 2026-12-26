@@ -18,6 +18,15 @@ doctor = importlib.util.module_from_spec(_spec)
 _loader.exec_module(doctor)
 
 
+class TimeTests(unittest.TestCase):
+    def test_synchronization_is_independent_of_the_http_clock_offset(self):
+        for rc, value, expected in ((0, "no\n", doctor.WARN), (0, "yes\n", doctor.OK),
+                                    (0, "", doctor.SKIP), (None, "", doctor.SKIP)):
+            with self.subTest(value=value), mock.patch.object(doctor, "run", return_value=(rc, value, "")) as run:
+                self.assertEqual(doctor.boot_time_sync(None)[0], expected)
+                run.assert_called_once_with(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], timeout=3)
+
+
 class VncTests(unittest.TestCase):
     def test_the_managed_screen_needs_a_password_even_when_listening(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "run") as run, \
