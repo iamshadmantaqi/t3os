@@ -28,7 +28,8 @@ git merge-base --is-ancestor HEAD origin/main || fail "HEAD is not on origin/mai
 hash=$(cd stick/.cache && shasum -a 256 "$layer")
 # Git gives the added file the date of the commit, like all others. A newer file would
 # look like an edit to build.sh.
-git archive --format=tar --prefix=t3os/ --add-virtual-file="t3os/stick/layer.sha256:$hash"$'\n' HEAD \
+printf '%s\n' "$hash" >stick/.cache/layer.sha256
+git archive --format=tar --prefix=t3os/stick/ --add-file=stick/.cache/layer.sha256 --prefix=t3os/ HEAD \
   LICENSE README.md CHANGELOG.md UPDATING.md SECURITY.md CONTRIBUTING.md VERSION docs stick setup bin/t3os-doctor | gzip -9n >"$out"
 tar -xzOf "$out" t3os/VERSION | tee stick/.cache/VERSION
 grep -qx "commit=$(git rev-parse HEAD)" stick/.cache/VERSION || fail "the commit is not in VERSION. Check .gitattributes"

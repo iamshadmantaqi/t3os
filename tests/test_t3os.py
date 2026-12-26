@@ -252,6 +252,7 @@ class FeedbackTests(CommandTests):
         events = [body["events"][0] for body in self.server.posted]
         self.assertEqual((len(events), len({json.dumps(event) for event in events})), (3, 1), "a retry is the same event")
 
+    @mock.patch.object(socket, "gethostname", lambda: "test-host")
     def test_private_text_is_masked(self):
         import pwd
         host, user = socket.gethostname(), pwd.getpwuid(os.getuid()).pw_name
@@ -275,6 +276,7 @@ class FeedbackTests(CommandTests):
             self.assertIn(f"--{name} has {limit + 3} characters", out)
         self.assertEqual(self.draft(" \n ")[0], 1, "empty")
 
+    @mock.patch.object(socket, "gethostname", lambda: "test-host")
     def test_a_log_keeps_its_lines_and_loses_what_is_private(self):
         host = socket.gethostname()
         log = (f"$ systemctl --user status t3os-spaced\r\n\x1b[31m● failed\x1b[0m\n\tDec 21 02:34:02 {host} python3[812]: "
@@ -318,11 +320,27 @@ class UpdateTests(CommandTests):
         self.assertIn("This PC runs it", out)
         self.assertNotIn("steps", out)
 
+    def test_start_checks_the_commit_that_the_agent_reviewed(self):
+        self.publish(NEW)
+        self.assertIn(f"NEW={NEW.commit}", self.run_command("update")[1])
+        before = self.history.read_bytes()
+        for latest in (NEXT, NEW._replace(commit=NEW.commit[:-1] + "d")):
+            self.publish(latest)
+            code, out = self.run_command("update", "start", NEW.commit)
+            self.assertEqual(code, 1, out)
+            self.assertIn(latest.commit, out)
+            self.assertEqual(self.history.read_bytes(), before)
+        self.publish(NEXT)
+        self.assertEqual(self.run_command("update", "start", NEXT.commit)[0], 0)
+        self.assertEqual(self.lines()[-1]["target"]["commit"], NEXT.commit)
+
     def test_records_an_update(self):
         self.publish(NEW)
         self.history.write_text(self.history.read_text() + '{"broken')
         self.assertEqual(self.run_command("update", "done", stdin='{"applied": []}')[0], 1, "no start")
-        self.assertEqual(self.run_command("update", "start")[0], 0)
+        code, out = self.run_command("update", "start")
+        self.assertEqual(code, 0)
+        self.assertIn(NEW.commit, out)
         self.assertEqual((self.lines()[-1]["version"], self.lines()[-1]["target"]["version"]), ("0.0.1", "0.0.2"))
         self.assertIn("UNFINISHED UPDATE to 0.0.2", self.run_command("info")[1])
         for bad in ("", "[]", "{}", '{"applied": [], "version": ["9"]}', '{"applied": [], "skipped": ["x"]}'):
@@ -388,6 +406,18 @@ class UpdateTests(CommandTests):
         self.assertIn("0.0.11 is out", self.notice(days=3))
         self.publish(OLD)  # withdrawn
         self.assertEqual(self.notice(days=4), "")
+
+    def test_notice_does_not_repeat_a_withdrawn_release(self):
+        self.publish(NEW)
+        self.assertIn("0.0.2 is out", self.notice())
+        self.publish(OLD)
+        self.assertIn("This PC runs it.", self.run_command("info")[1])
+        self.server.files = {}  # the next daily checks get a 404
+        for day in (1, 1, 2):
+            self.assertEqual(self.notice(days=day), "")
+        self.assertEqual(len(self.server.asked), 4)
+        self.publish(NEXT)
+        self.assertIn("0.0.10 is out", self.notice(days=3))
 
     def test_notice_about_an_update_that_never_ended(self):
         self.publish(NEW)
