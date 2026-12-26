@@ -172,7 +172,7 @@ class DesktopMcpTests(unittest.TestCase):
             with mock.patch.object(server, "owned", return_value=False), \
                     mock.patch.object(server, "daemon", return_value={"n": 1, "display": ":101"}) as daemon:
                 server.launch("xterm")
-                self.assertEqual(daemon.call_args.args[0]["cwd"], os.path.expanduser("~"))
+                self.assertEqual(daemon.call_args.args[0]["cwd"], "/")
                 work.mkdir()  # the branch with this folder is back
                 server.launch("xterm")
                 self.assertEqual(daemon.call_args.args[0]["cwd"], str(work))

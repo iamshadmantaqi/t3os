@@ -139,14 +139,15 @@ def answers(path: str) -> bool:
 
 
 def folder() -> str:
-    """The session's working directory, or the home folder while it does not exist."""
+    """The session's working directory, or / while it does not exist. Not the home folder:
+    a command with a relative path must not change a file there."""
     try:
         return os.getcwd()
     except FileNotFoundError:
         # The agent removed its worktree, or left a branch and came back. Then there is a new
         # folder with the same path, but this process is still in the old one.
         path = os.readlink("/proc/self/cwd").removesuffix(" (deleted)")
-        return path if os.path.isdir(path) else os.path.expanduser("~")
+        return path if os.path.isdir(path) else "/"
 
 
 def display() -> str:
@@ -163,7 +164,7 @@ def display() -> str:
             with open(f"/proc/{os.getppid()}/comm") as f:
                 agent = f.read().strip()
             space.update(daemon({"op": "create", "key": session["key"],
-                                 "label": f"{agent.capitalize()} · {os.path.basename(folder())}"}))
+                                 "label": f"{agent.capitalize()} · {os.path.basename(folder()) or "/"}"}))
             if old:
                 notices.append(f"Your old screen is gone. You now have a new empty screen, "
                                f"DISPLAY={space['display']}. Start your apps again on "
