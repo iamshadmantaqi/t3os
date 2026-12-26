@@ -114,6 +114,68 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(run(*args), " ".join(args))
         self.assertEqual(run("x", display=None), "x")
 
+    def test_only_provisioning_enables_screen_services(self):
+        sbin = ROOT / "usr/local/sbin"
+        setup = (sbin / "t3os-desktop-setup").read_text().replace("/etc/", "./etc/") \
+            .replace("/usr/local/lib/t3os/packages.sh", "./packages.sh")
+        firstboot = (sbin / "t3os-firstboot").read_text()
+        desktop = firstboot.split("\ndesktop() {", 1)[1].split("}", 1)[0]
+        mocks = r"""
+apt-get() { :; }
+usermod() { :; }
+glib-compile-schemas() { :; }
+google-chrome-stable() { :; }
+systemctl() {
+    echo "$*"
+    return "$status"
+}
+"""
+        units = [f"t3os-{name}.service" for name in ("display", "wm", "panel", "spaced")]
+
+        def run(root, command, status=0):
+            return subprocess.run(["bash", "-ec", 'one_apt() { "$@"; }\n' + command], cwd=root,
+                                  capture_output=True, text=True, env={
+                                      "PATH": "/usr/bin:/bin", "T3OS_USER": "tester", "status": str(status)})
+
+        # None is first boot. Existing installations need no new marker, even with all units off.
+        for off in (None, [], *([unit] for unit in units), units, units[2:]):
+            with self.subTest(off=off), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for folder in ("etc/xdg/openbox", "etc/xdg/t3os", "etc/t3os"):
+                    (root / folder).mkdir(parents=True)
+                (root / "etc/xdg/openbox/rc.xml").touch()
+                (root / "etc/t3os/settings").touch()
+                (root / "etc/t3os/AGENTS.md").write_text("notes")
+                shutil.copy(ROOT / "usr/local/lib/t3os/packages.sh", root)
+                (root / "setup").write_text(mocks + setup)
+                user = root / "etc/systemd/user"
+                wants = user / "default.target.wants"
+                wants.mkdir(parents=True)
+                for unit in units:
+                    shutil.copy(ROOT / "etc/systemd/user" / unit, user)
+
+                if off is None:
+                    provision = desktop.replace("/usr/local/sbin/t3os-desktop-setup", "bash ./setup")
+                    result = run(root, provision)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.split(), ["--global", "enable", *units])
+                    self.assertEqual(run(root, provision, status=42).returncode, 42)
+                    continue
+
+                enabled = set(units) - set(off)
+                for unit in enabled:
+                    (wants / unit).symlink_to(user / unit)
+                if off == units[2:]:
+                    (user / units[-1]).unlink()
+                    (user / units[-1]).symlink_to("/dev/null")
+                result = run(root, "bash ./setup")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual({link.name for link in wants.iterdir()}, enabled)
+                if off == units[2:]:
+                    self.assertEqual(os.readlink(user / units[-1]), "/dev/null")
+                self.assertIn("notes", (root / "etc/codex/managed_config.toml").read_text())
+
     def test_setup_does_not_take_our_chrome_wrapper_for_chrome(self):
         setup = (ROOT / "usr/local/sbin/t3os-desktop-setup").read_text()
         self.assertNotRegex(setup, r"command -v google-chrome\b(?!-stable)")

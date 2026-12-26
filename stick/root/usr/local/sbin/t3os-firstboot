@@ -192,7 +192,7 @@ tools() {
 }
 
 # The agent screen: Xvnc on :99, Chrome, and the desktop MCP server.
-desktop() { one_apt /usr/local/sbin/t3os-desktop-setup; }
+desktop() { one_apt /usr/local/sbin/t3os-desktop-setup --enable-services; }
 
 # A power cut during a package install leaves dpkg half done, and then every
 # apt-get install fails. Repair that at every start.
