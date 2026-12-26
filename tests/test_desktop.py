@@ -1,6 +1,7 @@
 """Tests for the look and the small scripts of the agent screens.
 Run: python3 -m unittest discover tests"""
 
+import configparser
 import importlib.machinery
 import importlib.util
 import io
@@ -115,6 +116,14 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"^ *(?:try_)?step \w+ \"", firstboot, re.M)), 10)  # `steps` in the script
         # The console font of the box has these two and no half blocks.
         self.assertEqual({c for c in issue if ord(c) > 126}, {"█", "■"})
+
+    def test_links_from_programs_open_in_our_chrome(self):
+        apps = configparser.ConfigParser()
+        apps.read(ROOT / "etc/xdg/mimeapps.list")
+        for kind in ("x-scheme-handler/http", "x-scheme-handler/https"):
+            entry = ROOT / "usr/local/share/applications" / apps["Default Applications"][kind]
+            self.assertRegex(entry.read_text(), r"(?m)^Exec=google-chrome .*--no-first-run")
+        self.assertIn("etc/xdg/mimeapps.list", (STICK / "desktop.sh").read_text())
 
 
 @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
