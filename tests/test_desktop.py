@@ -205,6 +205,15 @@ class SpaceDaemonTests(unittest.TestCase):
         spaces.destroy(spaces.create("Claude", "session"))  # the next agent gets this number
         self.assertEqual(list(self.by_key.iterdir()), [])
 
+    def test_an_app_goes_on_after_the_command_that_started_it_ends(self):
+        in_space, run = load_space().in_space, self.mocks["subprocess"].run
+        in_space.__globals__["subprocess"] = self.mocks["subprocess"]
+        in_space(1, "bash", "-lc", "code .", unit="t3os-space-1-app.service")
+        in_space(1, "openbox")
+        app, own = (call.args[0] for call in run.call_args_list)
+        self.assertIn("--property=ExitType=cgroup", app[:app.index("--")])
+        self.assertNotIn("--property=ExitType=cgroup", own)
+
     def test_a_number_that_something_else_uses_is_not_given_out(self):
         self.mocks["on_display"].side_effect = lambda n, kept: {4242: "7"} if n == 2 else {}
         with socket.create_server(("127.0.0.1", 0)) as program:
