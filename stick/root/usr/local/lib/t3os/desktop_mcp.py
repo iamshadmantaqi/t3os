@@ -20,7 +20,6 @@ desktop.sh registers it for each agent:
 """
 
 import base64
-import fcntl
 import inspect
 import json
 import os
@@ -362,15 +361,12 @@ def type_with_spare_keys(text: str) -> None:
 def type_text(text: str) -> str:
     """Type text into the window that has focus."""
     with type_lock:
-        # The servers of other sessions type on a shared screen too. Lock the home
-        # folder: other accounts cannot open it, so they cannot hold the lock.
-        home = os.open(os.path.expanduser("~"), os.O_RDONLY)
-        try:
-            if SHARED_DISPLAY:
-                fcntl.flock(home, fcntl.LOCK_EX)
-            type_keys(text) if text.isascii() else type_with_spare_keys(text)
-        finally:
-            os.close(home)
+        # A session that ends in the middle of a text does not free the spare keys. On a
+        # private screen that is fine, but a shared screen would never get them back.
+        if text.isascii() or SHARED_DISPLAY:
+            type_keys(text)
+        else:
+            type_with_spare_keys(text)
     return told()
 
 
@@ -482,8 +478,6 @@ def serve() -> None:
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"no method {method}"}})
             continue
         send({"jsonrpc": "2.0", "id": rid, "result": result})
-    if SHARED_DISPLAY:
-        type_lock.acquire()  # this screen stays, so a text that is half typed must free its spare keys
 
 
 if __name__ == "__main__":
