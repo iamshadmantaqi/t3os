@@ -75,6 +75,22 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertTrue(path.exists())
             self.assertFalse(server.answers(str(path)))
 
+    def test_function_keys_are_sent_by_keycode_because_xdotool_adds_alt_to_their_names(self):
+        server = load_server()
+        calls = []
+
+        def run(*args: str, timeout: float = 30) -> bytes:
+            calls.append(args)
+            return (b"keycode  67 = F1 F1 F1 F1 F1 F1 XF86Switch_VT_1\nkeycode  70 = F4 F4\n"
+                    b"keycode  76 = F10 F10\nkeycode  86 = KP_Add KP_Add\n") if args[0] == "xmodmap" else b""
+
+        with mock.patch.object(server, "run", run):
+            server.key("F1 alt+F4 ctrl+shift+F10 KP_Add F13 a")
+            self.assertEqual(calls.pop(), ("xdotool", "key", "--", "67", "alt+70", "ctrl+shift+76", "86", "F13", "a"))
+            calls.clear()
+            server.key("ctrl+l XF86Reload Return")
+            self.assertEqual(calls, [("xdotool", "key", "--", "ctrl+l", "XF86Reload", "Return")])
+
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         spec = importlib.util.spec_from_file_location("desktop_mcp", SERVER)
         server = importlib.util.module_from_spec(spec)
