@@ -391,7 +391,10 @@ def type_with_spare_keys(text: str) -> None:
 
 @tool
 def type_text(text: str) -> str:
-    """Type text into the window that has focus."""
+    """Type text into the window that has focus. A line break presses Return,
+    so it can send a form."""
+    # xdotool types "\n" as Linefeed, which GTK ignores, and "\r" as Return.
+    text = text.replace("\r\n", "\n").replace("\n", "\r")
     with type_lock:
         # A session that ends in the middle of a text does not free the spare keys. On a
         # private screen that is fine, but a shared screen would never get them back.

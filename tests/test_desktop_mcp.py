@@ -130,6 +130,14 @@ class DesktopMcpTests(unittest.TestCase):
             server.type_text("\u00e9")
         self.assertEqual([c[0] for c in calls], ["xdotool"])
 
+    def test_a_line_break_types_a_return_key(self):
+        server = load_server()
+        typed = []
+        with mock.patch.object(server, "type_keys", typed.append):
+            server.SHARED_DISPLAY = ":99"
+            server.type_text("one\ntwo\r\n\nfour")
+        self.assertEqual(typed, ["one\rtwo\r\rfour"])  # GTK ignores the Linefeed that xdotool makes of \n
+
     def test_key_reports_a_name_xdotool_ignored_even_when_it_exits_zero(self):
         server = load_server()
         server.SHARED_DISPLAY = ":101"
