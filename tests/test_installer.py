@@ -389,6 +389,20 @@ echo "failed: ${failed[*]-}"
         self.assertIn("runuser -u", code)
         self.assertNotRegex(code, r"runuser (-l|--login|-) ")
 
+    def test_go_install_and_cargo_install_are_on_path(self):
+        text = (STICK / "root/usr/local/sbin/t3os-firstboot").read_text()
+        line = re.search(r"^tool_path='([^']+)'$", text, re.M).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder, name in (("go/bin", "gohi"), (".cargo/bin", "rshi")):
+                f = Path(tmp, folder, name)
+                f.parent.mkdir(parents=True)
+                f.write_text("#!/bin/sh\n")
+                f.chmod(0o755)
+            r = subprocess.run(["bash", "-c", f'HOME={tmp}; {line}; command -v gohi; command -v rshi'],
+                               capture_output=True, text=True, env={"HOME": tmp, "PATH": "/usr/bin:/bin"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual([Path(p).name for p in r.stdout.split()], ["gohi", "rshi"])
+
     @unittest.skipUnless(shutil.which("flock"), "needs flock")
     def test_two_steps_never_use_apt_at_the_same_time(self):
         text = (STICK / "root/usr/local/sbin/t3os-firstboot").read_text()
