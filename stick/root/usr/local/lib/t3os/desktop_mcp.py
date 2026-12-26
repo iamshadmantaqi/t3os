@@ -391,11 +391,27 @@ def type_text(text: str) -> str:
     return told()
 
 
+def without_alt(keys: str) -> str:
+    """Replaces the key names that xdotool sends with Alt by their keycodes. The
+    keyboard map says that Alt+F5 gives F5 too. The xdotool in Ubuntu reads
+    that as "F5 needs Alt"."""
+    names = r"\b(?:F\d+|KP_(?:Add|Divide|Multiply|Subtract))\b"
+    if not re.search(names, keys):
+        return keys
+    keymap = run("xmodmap", "-pke").decode()
+
+    def keycode(name: re.Match) -> str:
+        found = re.search(rf"^keycode +(\d+) = {name[0]}\b", keymap, re.M)
+        return found[1] if found else name[0]
+
+    return re.sub(names, keycode, keys)
+
+
 @tool
 def key(keys: str) -> str:
     """Press keys. Use xdotool syntax. Examples: "Return", "ctrl+l", "alt+Tab".
     For keys in order, use "ctrl+a BackSpace"."""
-    run("xdotool", "key", "--", *keys.split())
+    run("xdotool", "key", "--", *without_alt(keys).split())
     return told()
 
 
