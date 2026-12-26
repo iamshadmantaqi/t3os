@@ -120,7 +120,7 @@ class DesktopTests(unittest.TestCase):
     def test_links_from_programs_open_in_our_chrome(self):
         apps = configparser.ConfigParser()
         apps.read(ROOT / "etc/xdg/mimeapps.list")
-        for kind in ("x-scheme-handler/http", "x-scheme-handler/https"):
+        for kind in ("x-scheme-handler/http", "x-scheme-handler/https", "text/html"):
             entry = ROOT / "usr/local/share/applications" / apps["Default Applications"][kind]
             self.assertRegex(entry.read_text(), r"(?m)^Exec=google-chrome .*--no-first-run")
         self.assertIn("etc/xdg/mimeapps.list", (STICK / "desktop.sh").read_text())
