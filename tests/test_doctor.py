@@ -72,6 +72,16 @@ class OrphanTests(unittest.TestCase):
         self.assertEqual(orphans("11")[0], doctor.OK)
         self.assertEqual(orphans("11", "12", "13"), (doctor.WARN, "2 orphan dev servers, oldest 2 days"))
 
+    def test_a_tmux_or_screen_session_with_a_dev_server_is_not_an_orphan(self):
+        for args, status in (("tmux new-session -d -s web pnpm dev", doctor.OK),
+                             ("/usr/bin/tmux -L work new -d python3 -m http.server", doctor.OK),
+                             ("SCREEN -dmS web pnpm dev", doctor.OK),
+                             ("node /srv/tmux vite", doctor.WARN)):
+            with self.subTest(args=args), \
+                    mock.patch.object(doctor, "run", return_value=(0, f"13 1 2-00:00:00 {args}\n", "")), \
+                    mock.patch.object(doctor, "read", return_value="0::/user.slice/session-4.scope\n"):
+                self.assertEqual(doctor.jobs_orphans(None)[0], status)
+
     def test_a_program_that_only_reads_a_vite_log_is_not_a_dev_server(self):
         for args, status in (("tail -f /tmp/build.log", doctor.OK), ("tail -f /tmp/vite.log", doctor.OK),
                              ("node vite", doctor.WARN), ("pnpm dev", doctor.WARN),

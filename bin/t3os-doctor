@@ -1007,7 +1007,8 @@ def jobs_orphans(box: Box) -> Result:
     daemons = {pid for pid, p in procs.items() if re.search(r"(^|/)(systemd|launchd)( |$)", p[3])}
     orphans = [p for p in procs.values() if DEV_SERVER.search(p[3])
                and (p[1] == "1" or p[1] in daemons) and parse_etime(p[2]) > 86400
-               and not own_service(p[0])]
+               and not own_service(p[0])
+               and not re.match(r"(\S*/)?(tmux|SCREEN) ", p[3])]  # their arguments keep the first command
     if not orphans:
         return OK, "no dev servers older than a day without a parent"
     oldest = max(parse_etime(p[2]) for p in orphans) // 86400
