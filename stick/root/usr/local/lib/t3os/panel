@@ -13,11 +13,15 @@ xrdb -nocpp -merge /etc/xdg/t3os/Xresources
 if [ -s "$conf/wallpaper.png" ]; then
   image=$cache/wallpaper.png
   # Keep a copy in the size of the screen. A 6K picture costs 6 seconds and 350 MB
-  # each time, and every agent session starts a screen.
+  # each time, and every agent session starts a screen. The copy gets the date of the
+  # picture, because a picture that `mv` or `cp -p` puts here can be older than the copy.
   # shellcheck disable=SC3013 # /bin/sh on Ubuntu is dash, and dash has -nt
-  if [ ! "$image" -nt "$conf/wallpaper.png" ]; then
-    magick "$conf/wallpaper.png" -resize "$size^" -gravity center -extent "$size" -depth 8 "png:$image.$$" &&
-      mv -f "$image.$$" "$image"
+  if [ ! -e "$image" ] || [ "$image" -nt "$conf/wallpaper.png" ] || [ "$conf/wallpaper.png" -nt "$image" ]; then
+    # The date is read first: a picture that changes during the work has another date.
+    touch -r "$conf/wallpaper.png" "$image.$$.date" &&
+      magick "$conf/wallpaper.png" -resize "$size^" -gravity center -extent "$size" -depth 8 "png:$image.$$" &&
+      touch -r "$image.$$.date" "$image.$$" && mv -f "$image.$$" "$image"
+    rm -f "$image.$$.date"
   fi
 elif [ "$1" = main ]; then
   # The version and the name of this PC, in the color that stick/desktop.sh got.

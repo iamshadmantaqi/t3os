@@ -63,6 +63,39 @@ class DesktopTests(unittest.TestCase):
             text = (fonts / f"OFL-{font.stem.split('-')[0]}.txt").read_text()
             self.assertIn("SIL OPEN FONT LICENSE", text)
 
+    def test_a_new_picture_replaces_the_old_one_also_when_its_file_is_older(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, tools = Path(tmp, "home"), Path(tmp, "bin")
+            (home / ".config/t3os").mkdir(parents=True)
+            tools.mkdir()
+            for name in ("xrdb", "feh", "tint2"):
+                (tools / name).write_text("#!/bin/sh\n")
+            # Stands in for ImageMagick: the copy is the picture, and a log counts the runs.
+            (tools / "magick").write_text('#!/bin/sh\nfor last; do :; done\ncp "$1" "${last#png:}"\necho run >>"$HOME/runs"\n'
+                                           'if [ -e "$HOME/next" ]; then mv "$HOME/next" "$1"; fi\n')
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            picture, copy = home / ".config/t3os/wallpaper.png", home / ".cache/t3os/wallpaper.png"
+
+            def panel():
+                env = {"HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}
+                subprocess.run(["sh", str(ROOT / "usr/local/lib/t3os/panel"), "agent"], env=env, check=True)
+                return copy.read_text(), len((home / "runs").read_text().split())
+
+            picture.write_text("first")
+            self.assertEqual(panel(), ("first", 1))
+            self.assertEqual(panel(), ("first", 1))  # the copy is kept
+            picture.write_text("second")
+            os.utime(picture, (1_000_000_000, 1_000_000_000))  # as `mv` and `cp -p` leave an old file
+            self.assertEqual(panel(), ("second", 2))
+            self.assertEqual(panel(), ("second", 2))
+            (home / "next").write_text("third")  # the picture changes while magick works
+            picture.write_text("second again")
+            os.utime(home / "next", (1_000_000_100, 1_000_000_100))
+            self.assertEqual(panel(), ("second again", 3))
+            self.assertEqual(panel(), ("third", 4))
+            self.assertEqual((panel(), sorted(os.listdir(copy.parent))), (("third", 4), ["wallpaper.png"]))
+
     @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
     def test_hold_closes_the_connection_on_enter_eof_and_interrupt(self):
         space = load_space()
@@ -95,7 +128,7 @@ class DesktopTests(unittest.TestCase):
     @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
     def test_the_menu_lists_the_screens_and_works_without_the_daemon(self):
         space = load_space()
-        for live, first in (({"1": "Claude · a&b"}, "1  Claude · a&b"), (OSError(), "None right now")):
+        for live, first in (({"1": "Claude · a&b_c"}, "1  Claude · a&b__c"), (OSError(), "None right now")):
             with self.subTest(first=first), io.StringIO() as out, redirect_stdout(out), \
                     mock.patch.object(sys, "argv", ["t3os-space", "menu"]), \
                     mock.patch.object(space, "live", side_effect=[live]):
@@ -256,6 +289,10 @@ class SpaceDaemonTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "busy"):
                 spaces.create("Claude", "session")
         self.assertEqual(spaces.live, {})
+
+    def test_a_viewer_cannot_resize_the_screen_of_an_agent(self):
+        self.space.Spaces().create("Claude")
+        self.assertIn("-AcceptSetDesktopSize=0", self.mocks["in_space"].call_args_list[0][0])
 
     def test_chrome_uses_the_open_url_profile_only_while_the_screen_is_live(self):
         script = (ROOT / "usr/local/bin/google-chrome").read_text() \
