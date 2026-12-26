@@ -26,11 +26,12 @@ for p in (json.load(sys.stdin).get("Peer") or {}).values():
     if p.get("Online") and p.get("TailscaleIPs"):
         print(p["TailscaleIPs"][0], "tailscale", p.get("HostName", "?"))' >>"$tmp/candidates" || true
 fi
+# Without a route there is no LAN to ask, but the Tailscale peers are still candidates.
 if [[ $(uname -s) == Darwin ]]; then
-  ifc=$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }')
+  ifc=$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }') || true
   me=$(ipconfig getifaddr "${ifc:-en0}" 2>/dev/null || true)
 else
-  me=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
+  me=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }') || true
 fi
 if [[ -n ${me:-} ]]; then
   seq 1 254 | sed "s/^/${me%.*}./" | grep -vxF "$me" | sed 's/$/ lan/' >>"$tmp/candidates"

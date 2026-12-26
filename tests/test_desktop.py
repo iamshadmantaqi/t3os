@@ -161,6 +161,45 @@ class SpaceDaemonTests(unittest.TestCase):
                 spaces.create("Claude", "session")
         self.assertEqual(spaces.live, {})
 
+    def test_chrome_uses_the_open_url_profile_only_while_the_screen_is_live(self):
+        script = (ROOT / "usr/local/bin/google-chrome").read_text() \
+            .replace("exec /usr/bin/google-chrome-stable", "printf '%s\\n'") \
+            .replace("/usr/local/bin/t3os-space list", f"cat '{self.home}/list'")
+
+        def run(display, *args, **env):
+            (self.home / "list").write_text("".join(f"{n}\t{self.space.display(n)}\n" for n in spaces.live))
+            return subprocess.check_output(
+                ["sh", "-c", script, "google-chrome", *args, "http://a/"], text=True,
+                env={"HOME": str(self.home), "DISPLAY": display, **env}).splitlines()
+
+        spaces = self.space.Spaces()
+        a, b = spaces.create("Claude"), spaces.create("Codex")
+        first, second = self.space.display(a), self.space.display(b)
+        default = ["--start-maximized", "http://a/"]
+        for n, display in ((a, first), (b, second + ".0")):
+            self.assertEqual(run(display), [
+                f"--user-data-dir={self.home}/.cache/t3os/spaces/{n}/chrome", "--no-first-run",
+                "--no-default-browser-check", "--password-store=basic", *default])
+        self.assertEqual(run(":99"), default)
+        custom = "--user-data-dir=/my profile"
+        self.assertEqual(run(first, custom), ["--start-maximized", custom, "http://a/"])
+        self.assertEqual(run(first, CHROME_USER_DATA_DIR="/mine"), default)
+        self.assertEqual(run(first, "--headless=new"), ["--headless=new", "http://a/"])
+        with mock.patch.object(self.space.shutil, "rmtree"):  # the folder stays
+            spaces.destroy(a)
+        self.assertEqual(run(first), default)  # xvfb-run can use the number now
+
+    def test_a_new_screen_never_gets_the_files_of_an_old_one(self):
+        spaces = self.space.Spaces()
+        n = spaces.create("Claude")
+        folder = self.home / f".cache/t3os/spaces/{n}"
+        (folder / "chrome").mkdir()
+        with mock.patch.object(self.space.shutil, "rmtree"):  # as when a file cannot be deleted
+            spaces.destroy(n)
+            self.assertNotEqual(spaces.create("Codex"), n)
+        self.assertEqual(spaces.create("Codex"), n)
+        self.assertEqual(list(folder.iterdir()), [])
+
     def test_closing_an_old_screen_keeps_the_new_one_of_the_same_session(self):
         spaces = self.space.Spaces()
         old, new = spaces.create("Claude", "session"), spaces.create("Claude", "session")

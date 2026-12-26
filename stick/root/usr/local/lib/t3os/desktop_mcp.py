@@ -36,6 +36,7 @@ SHARED_DISPLAY = os.environ.get("T3OS_DISPLAY")
 SPACES = "/tmp/t3os-spaces"
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 SCROLL = {"up": "4", "down": "5", "left": "6", "right": "7"}
+KEYS_WAIT = 0.2  # seconds an app needs to read its keys before and after a change of the keyboard
 CHROME = ["google-chrome", "--force-dark-mode", "--ozone-platform=x11", "--password-store=basic",
           "--no-first-run", "--no-default-browser-check"]
 
@@ -53,6 +54,7 @@ people can use it too."""
 space: dict = {}  # n, display, port once this session has a screen
 lock = threading.Lock()  # tools can run in parallel; they share one space
 mouse_lock = threading.Lock()  # a click during a drag would release the button
+type_lock = threading.Lock()  # two texts at once would take each other's spare keys
 notices: list[str] = []  # told to the agent once, in the next tool result
 session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
 
@@ -226,12 +228,14 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
         if first_only:
             return [wid]
         name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True, text=True, timeout=5)
-        geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", wid], env=env, capture_output=True,
-                             text=True, timeout=5)
+        # xdotool getwindowgeometry adds the title bar and border to the position twice.
+        geo = subprocess.run(["xwininfo", "-id", wid], env=env, capture_output=True, text=True,
+                             errors="replace", timeout=5)
         if name.returncode != 0 or geo.returncode != 0:
             continue
-        g = dict(line.split("=", 1) for line in geo.stdout.split())
-        rows.append(f"{wid} {g['X']} {g['Y']} {g['WIDTH']} {g['HEIGHT']} {name.stdout.strip()}")
+        place = re.findall(r"^  (?:Absolute upper-left [XY]|Width|Height): +(-?\d+)$", geo.stdout, re.M)
+        if len(place) >= 4:
+            rows.append(f"{wid} {' '.join(place[-4:])} {name.stdout.strip()}")
     return rows
 
 
@@ -255,24 +259,43 @@ def tool(fn):
     return fn
 
 
+def check_screen(d: str, kind: str) -> None:
+    try:
+        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=2)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{kind.capitalize()} screen {d} did not answer X11 within 2 seconds.") from None
+    if probe.returncode:
+        raise RuntimeError(f"Cannot connect to {kind} screen {d}.")
+
+
+def shared_on_tailnet(port: int) -> bool:
+    # The daemon retries failed forwards when other screens open or close.
+    try:
+        status = subprocess.check_output(["tailscale", "serve", "status", "--json"],
+                                         stderr=subprocess.DEVNULL, timeout=2)
+        return json.loads(status)["TCP"][str(port)]["TCPForward"] == f"localhost:{port}"
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return False
+
+
 @tool
 def screen_info() -> str:
     """Get the screen for this session. Call this before you start a GUI app.
     It returns DISPLAY and how a person can watch the screen. The reply also
     tells you how shell commands reach this screen."""
     if SHARED_DISPLAY:
+        check_screen(SHARED_DISPLAY, "shared")
         return f"Shared screen DISPLAY={SHARED_DISPLAY}."
     s = current()
-    d, host = s["display"], os.uname().nodename
-    try:
-        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=2)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"Private screen {d} did not answer X11 within 2 seconds.") from None
-    if probe.returncode:
-        raise RuntimeError(f"Cannot connect to private screen {d}.")
+    d, host, port = s["display"], os.uname().nodename, s["port"]
+    check_screen(d, "private")
     shell = f'Run `echo "$DISPLAY"` in the next shell. If it differs, prefix GUI commands with DISPLAY={d}.'
-    return told(f"Private screen: space {s['n']}, DISPLAY={d}. {shell} To watch: vnc://{host}:{s['port']} "
-                f"on the tailnet (without one, SSH tunnel to port {s['port']}), or t3os on the "
+    if shared_on_tailnet(port):
+        watch = f"To watch: vnc://{host}:{port} on the tailnet (without one, SSH tunnel to port {port})"
+    else:
+        watch = ("Could not confirm Tailscale sharing. To watch, use an SSH tunnel "
+                 f"(`ssh -o ExitOnForwardFailure=yes -L {port}:localhost:{port} {host}`, then `vnc://localhost:{port}`)")
+    return told(f"Private screen: space {s['n']}, DISPLAY={d}. {shell} {watch}, or t3os on the "
                 f"main screen. The screen stops when this session ends.")
 
 
@@ -324,11 +347,47 @@ def drag(x1: int, y1: int, x2: int, y2: int) -> str:
                  "mousemove", str(x2), str(y2), "sleep", "0.02", "mouseup", "1")
 
 
+def type_keys(text: str) -> None:
+    # It types about 140 characters per second. Leave room for a busy box.
+    run("xdotool", "type", "--delay", "12", "--", text, timeout=30 + len(text) / 30)
+
+
+def set_keys(codes: list[str], names: list[str]) -> None:
+    """Puts each key name on a keycode. An empty name frees the keycode."""
+    run("xmodmap", *[a for code, name in zip(codes, names) for a in ("-e", f"keycode {code} = {name}")])
+
+
+def type_with_spare_keys(text: str) -> None:
+    # xdotool puts a character that has no key on a spare key, and takes it off
+    # again right after the press. An app that reads the key later loses the
+    # character. So put them on spare keys before typing, and leave them there
+    # until the app is done. Type in parts if there are more than spare keys.
+    spare = re.findall(r"^keycode +(\d+) =\s*$", run("xmodmap", "-pke").decode(), re.M)
+    if not spare:
+        raise RuntimeError("this screen has no spare keys for characters outside ASCII")
+    try:
+        while text:
+            extra = list(dict.fromkeys(c for c in text if c > "\x9f"))
+            end = text.index(extra[len(spare)]) if len(extra) > len(spare) else len(text)
+            set_keys(spare, [f"U{ord(c):04X}" for c in extra[:len(spare)]])
+            time.sleep(KEYS_WAIT)
+            type_keys(text[:end])
+            time.sleep(KEYS_WAIT)
+            text = text[end:]
+    finally:
+        set_keys(spare, [""] * len(spare))
+
+
 @tool
 def type_text(text: str) -> str:
     """Type text into the window that has focus."""
-    # It types about 140 characters per second. Leave room for a busy box.
-    run("xdotool", "type", "--delay", "12", "--", text, timeout=30 + len(text) / 30)
+    with type_lock:
+        # A session that ends in the middle of a text does not free the spare keys. On a
+        # private screen that is fine, but a shared screen would never get them back.
+        if text.isascii() or SHARED_DISPLAY:
+            type_keys(text)
+        else:
+            type_with_spare_keys(text)
     return told()
 
 
