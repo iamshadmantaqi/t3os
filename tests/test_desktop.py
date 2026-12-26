@@ -290,6 +290,10 @@ class SpaceDaemonTests(unittest.TestCase):
                 spaces.create("Claude", "session")
         self.assertEqual(spaces.live, {})
 
+    def test_a_viewer_cannot_resize_the_screen_of_an_agent(self):
+        self.space.Spaces().create("Claude")
+        self.assertIn("-AcceptSetDesktopSize=0", self.mocks["in_space"].call_args_list[0][0])
+
     def test_chrome_uses_the_open_url_profile_only_while_the_screen_is_live(self):
         script = (ROOT / "usr/local/bin/google-chrome").read_text() \
             .replace("exec /usr/bin/google-chrome-stable", "printf '%s\\n'") \
