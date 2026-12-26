@@ -63,6 +63,16 @@ class OrphanTests(unittest.TestCase):
         self.assertEqual(orphans("11")[0], doctor.OK)
         self.assertEqual(orphans("11", "12", "13"), (doctor.WARN, "2 orphan dev servers, oldest 2 days"))
 
+    def test_a_program_that_only_reads_a_vite_log_is_not_a_dev_server(self):
+        for args, status in (("tail -f /tmp/build.log", doctor.OK), ("tail -f /tmp/vite.log", doctor.OK),
+                             ("node vite", doctor.WARN), ("pnpm dev", doctor.WARN),
+                             ("python3 -m http.server", doctor.WARN)):
+            with self.subTest(args=args):
+                row = f"13 1 2-00:00:00 {args}\n"
+                with mock.patch.object(doctor, "run", return_value=(0, row, "")), \
+                        mock.patch.object(doctor, "read", return_value="0::/user.slice/session-4.scope\n"):
+                    self.assertEqual(doctor.jobs_orphans(None)[0], status)
+
 
 class GitPackTests(unittest.TestCase):
     def test_a_pack_renamed_during_the_scan_does_not_hide_other_packs(self):

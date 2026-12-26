@@ -82,7 +82,7 @@ PLAYWRIGHT_CHROMIUM = (  # (dir prefix, full browser, executable globs)
                         "chrome-mac*/Chromium.app/Contents/MacOS/Chromium")),
 )
 DEV_SERVER = re.compile(r"\b(vite|next dev|next-server|webpack|astro dev|wrangler dev|"
-                        r"(pnpm|npm|bun|yarn) (run )?dev|http\.server|serve -)")
+                        r"(pnpm|npm|bun|yarn) (run )?dev|http\.server|serve -)(?!\S*\.log\b)")  # not `tail -f vite.log`
 CODE_ROOTS = ("code", "Code", "src", "projects", "work", "Developer")
 # Goals that t3os has not built yet. A healthy t3os box must not fail them.
 NOT_BUILT = {"sandbox.snapshots", "screen.agent-browser", "jobs.runner"}
