@@ -1,0 +1,10 @@
+# xdg-open finds this file before the one with the same name from Google's package. That one stops
+# at a licence dialog on first use, and skips /usr/local/bin/google-chrome. Do not list file types
+# here: Chrome would then come before other browsers.
+[Desktop Entry]
+Type=Application
+Name=Google Chrome
+Exec=google-chrome --force-dark-mode --ozone-platform=x11 --password-store=basic --no-first-run --no-default-browser-check %U
+Icon=google-chrome
+Terminal=false
+NoDisplay=true

@@ -207,6 +207,14 @@ systemctl() {
         # The console font of the box has these two and no half blocks.
         self.assertEqual({c for c in issue if ord(c) > 126}, {"█", "■"})
 
+    def test_links_from_programs_open_in_our_chrome(self):
+        apps = ROOT / "usr/local/share/applications"
+        ours, menu = ((apps / f"{name}.desktop").read_text() for name in ("com.google.Chrome", "t3os-chrome"))
+        command = re.compile(r"^Exec=google-chrome .*--no-first-run.*", re.M)
+        self.assertEqual(command.findall(ours), command.findall(menu))
+        self.assertEqual(len(command.findall(ours)), 1)
+        self.assertNotIn("MimeType", ours)  # it would put Chrome before the other browsers
+
 
 @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
 class SpaceDaemonTests(unittest.TestCase):
