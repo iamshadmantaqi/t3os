@@ -659,7 +659,7 @@ def notice(entries: List[dict]) -> None:
     state = notice_state()
     if not recent(state.get("asked")):
         # Saved before the request, so an outage costs one wait a day, in one session.
-        notice_state(asked=time.time())
+        state = notice_state(asked=time.time(), newest=None)
         newest = newest_release()
         if newest:
             state = notice_state(newest=list(newest))

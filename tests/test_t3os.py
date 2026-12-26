@@ -391,6 +391,18 @@ class UpdateTests(CommandTests):
         self.publish(OLD)  # withdrawn
         self.assertEqual(self.notice(days=4), "")
 
+    def test_notice_does_not_repeat_a_withdrawn_release(self):
+        self.publish(NEW)
+        self.assertIn("0.0.2 is out", self.notice())
+        self.publish(OLD)
+        self.assertIn("This PC runs it.", self.run_command("info")[1])
+        self.server.files = {}  # the next daily checks get a 404
+        for day in (1, 1, 2):
+            self.assertEqual(self.notice(days=day), "")
+        self.assertEqual(len(self.server.asked), 4)
+        self.publish(NEXT)
+        self.assertIn("0.0.10 is out", self.notice(days=3))
+
     def test_notice_about_an_update_that_never_ended(self):
         self.publish(NEW)
         self.run_command("update", "told")
