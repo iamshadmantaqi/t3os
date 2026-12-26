@@ -470,7 +470,8 @@ def main() -> None:
                                       f"localhost::{port(n)}"])
     elif cmd == "menu":
         def item(label: str, command: str) -> str:
-            return (f'<item label="{escape(label)}"><action name="Execute">'
+            label = escape(label).replace("_", "__")  # Openbox hides a single _ and uses it for a shortcut
+            return (f'<item label="{label}"><action name="Execute">'
                     f"<command>{command}</command></action></item>")
         try:
             screens = [item(f"{n}  {label}", f"t3os-space view {n}") for n, label in live().items()]
