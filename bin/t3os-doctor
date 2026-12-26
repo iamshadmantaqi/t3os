@@ -30,6 +30,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -695,6 +696,15 @@ def screen_vnc(box: Box) -> Result:
         on = run(["launchctl", "print", "system/com.apple.screensharing"])[0] == 0
         return (OK, "Screen Sharing on") if on else (WARN, "Screen Sharing off: you cannot take over")
     ports = sorted({int(m.group(1)) for m in re.finditer(r":(59\d\d)\s", run(["ss", "-ltnH"])[1])})
+    if 5999 in ports and MANIFEST.exists():
+        # Xvnc can listen on :99 before desktop.sh has set the password.
+        try:
+            info = (box.home / ".config/t3os/vncpasswd").stat()
+            ready = stat.S_ISREG(info.st_mode) and info.st_size > 0
+        except OSError:
+            ready = False
+        if not ready:
+            return WARN, "VNC password file missing or empty: run stick/desktop.sh <name> on the setup computer"
     if ports:
         return OK, "VNC on " + ", ".join(map(str, ports))
     return WARN, "no VNC server: you cannot watch or take over"

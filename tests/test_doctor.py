@@ -18,6 +18,37 @@ doctor = importlib.util.module_from_spec(_spec)
 _loader.exec_module(doctor)
 
 
+class VncTests(unittest.TestCase):
+    def test_the_managed_screen_needs_a_password_even_when_listening(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "run") as run, \
+                mock.patch.object(doctor, "MANIFEST", Path(tmp, "AGENTS.md")):
+            box = object.__new__(doctor.Box)
+            box.linux, box.home = True, Path(tmp)
+            password = box.home / ".config/t3os/vncpasswd"
+            run.return_value = (0, "LISTEN 0 5 127.0.0.1:5999 0.0.0.0:*", "")
+            self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "VNC on 5999"))  # other Linux host
+            doctor.MANIFEST.touch()
+            for state in ("missing", "empty"):
+                with self.subTest(state=state):
+                    if state == "empty":
+                        password.parent.mkdir(parents=True)
+                        password.touch()
+                    status, detail = doctor.screen_vnc(box)
+                    self.assertEqual(status, doctor.WARN)
+                    self.assertIn("stick/desktop.sh", detail)
+            password.write_bytes(b"12345678")
+            self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "VNC on 5999"))
+
+    def test_other_vnc_listeners_and_mac_screen_sharing_do_not_need_the_file(self):
+        box = object.__new__(doctor.Box)
+        with mock.patch.object(doctor, "run", return_value=(0, "LISTEN 0 5 127.0.0.1:5900 *:*", "")), \
+                mock.patch.object(doctor, "MANIFEST", _path):
+            box.linux = True
+            self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "VNC on 5900"))
+            box.linux = False
+            self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "Screen Sharing on"))
+
+
 class OrphanTests(unittest.TestCase):
     def test_a_service_of_its_own_is_not_an_orphan(self):
         units = {"11": "app.slice/run-u5.service", "12": "app.slice/t3code.service", "13": "session-4.scope"}
