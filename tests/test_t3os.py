@@ -379,6 +379,22 @@ class UpdateTests(CommandTests):
             self.run_command("update", "done", stdin='{"applied": []}')
             self.assertEqual((self.lines()[-1]["version"], self.lines()[-1]["stage"]), ("0.0.2", after))
 
+    def test_info_lists_each_update_and_a_stopped_attempt(self):
+        for release in (NEW, NEXT):
+            self.publish(release)
+            self.assertEqual(self.run_command("update", "start")[0], 0)
+            self.assertEqual(self.run_command("update", "done", stdin='{"applied": []}')[0], 0)
+        self.publish(t3os.Release("0.0.11", "alpha", "d" * 40))
+        self.assertEqual(self.run_command("update", "start")[0], 0)
+        self.assertIn("UNFINISHED UPDATE to 0.0.11", self.run_command("info")[1])
+        self.assertEqual(self.run_command("update", "stopped", "panel check failed")[0], 0)
+        _, out = self.run_command("info")
+        for part in ("Since then: 2 updates", "Updated to 0.0.2 (bbbbbbb) on ",
+                     "Updated to 0.0.10 (ccccccc) on ", "Update to 0.0.11 (ddddddd) stopped on "):
+            self.assertIn(part, out)
+        self.assertNotIn("panel check failed", out)
+        self.assertNotIn("UNFINISHED", out)
+
     def test_stopped_needs_a_reason(self):
         self.publish(NEW)
         self.run_command("update", "start")

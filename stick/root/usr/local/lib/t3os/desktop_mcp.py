@@ -138,6 +138,18 @@ def answers(path: str) -> bool:
     return True
 
 
+def folder() -> str:
+    """The session's working directory, or / while it does not exist. Not the home folder:
+    a command with a relative path must not change a file there."""
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        # The agent removed its worktree, or left a branch and came back. Then there is a new
+        # folder with the same path, but this process is still in the old one.
+        path = os.readlink("/proc/self/cwd").removesuffix(" (deleted)")
+        return path if os.path.isdir(path) else "/"
+
+
 def display() -> str:
     """This session's display. Creates its space on first use."""
     if SHARED_DISPLAY:
@@ -152,7 +164,7 @@ def display() -> str:
             with open(f"/proc/{os.getppid()}/comm") as f:
                 agent = f.read().strip()
             space.update(daemon({"op": "create", "key": session["key"],
-                                 "label": f"{agent.capitalize()} · {os.path.basename(os.getcwd())}"}))
+                                 "label": f"{agent.capitalize()} · {os.path.basename(folder()) or '/'}"}))
             if old:
                 notices.append(f"Your old screen is gone. You now have a new empty screen, "
                                f"DISPLAY={space['display']}. Start your apps again on "
@@ -199,7 +211,7 @@ def spawn(args: list[str]) -> str:
     display()
     with lock:
         unit = f"t3os-space-{space['n']}-{uuid.uuid4().hex[:8]}.service"
-        daemon({"op": "run", "argv": args, "cwd": os.getcwd(), "unit": unit})
+        daemon({"op": "run", "argv": args, "cwd": folder(), "unit": unit})
     return unit
 
 
@@ -305,10 +317,11 @@ def screenshot():
     """Take a screenshot of the full screen (1440x900). Other tools use the
     pixel coordinates of this image. The bar at the bottom names the open
     windows. The one with a pink line gets the keys that you type."""
+    s = None if SHARED_DISPLAY else current()
     image = Image(run("import", "-window", "root", "png:-"))
-    if SHARED_DISPLAY:
+    if s is None:
         return image
-    d = display()
+    d = s["display"]
     hint = ""
     try:
         if not app_windows(d, first_only=True):
@@ -316,6 +329,8 @@ def screenshot():
                     f"Check that the app started with DISPLAY={d}.")
     except Exception:  # the hint is optional; never fail the screenshot
         pass
+    if current() != s:  # a new screen can have the same number, but not the same connection
+        raise RuntimeError(told("The screen was replaced during the screenshot. Take a new screenshot."))
     note = told(hint).strip()
     return [image, note] if note else image
 
@@ -391,7 +406,10 @@ def type_with_spare_keys(text: str) -> None:
 
 @tool
 def type_text(text: str) -> str:
-    """Type text into the window that has focus."""
+    """Type text into the window that has focus. A line break presses Return,
+    so it can send a form."""
+    # xdotool types "\n" as Linefeed, which GTK ignores, and "\r" as Return.
+    text = text.replace("\r\n", "\n").replace("\n", "\r")
     with type_lock:
         # A session that ends in the middle of a text does not free the spare keys. On a
         # private screen that is fine, but a shared screen would never get them back.

@@ -18,6 +18,15 @@ doctor = importlib.util.module_from_spec(_spec)
 _loader.exec_module(doctor)
 
 
+class TimeTests(unittest.TestCase):
+    def test_synchronization_is_independent_of_the_http_clock_offset(self):
+        for rc, value, expected in ((0, "no\n", doctor.WARN), (0, "yes\n", doctor.OK),
+                                    (0, "", doctor.SKIP), (None, "", doctor.SKIP)):
+            with self.subTest(value=value), mock.patch.object(doctor, "run", return_value=(rc, value, "")) as run:
+                self.assertEqual(doctor.boot_time_sync(None)[0], expected)
+                run.assert_called_once_with(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], timeout=3)
+
+
 class VncTests(unittest.TestCase):
     def test_the_managed_screen_needs_a_password_even_when_listening(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "run") as run, \
@@ -62,6 +71,16 @@ class OrphanTests(unittest.TestCase):
                 return doctor.jobs_orphans(None)
         self.assertEqual(orphans("11")[0], doctor.OK)
         self.assertEqual(orphans("11", "12", "13"), (doctor.WARN, "2 orphan dev servers, oldest 2 days"))
+
+    def test_a_program_that_only_reads_a_vite_log_is_not_a_dev_server(self):
+        for args, status in (("tail -f /tmp/build.log", doctor.OK), ("tail -f /tmp/vite.log", doctor.OK),
+                             ("node vite", doctor.WARN), ("pnpm dev", doctor.WARN),
+                             ("python3 -m http.server", doctor.WARN)):
+            with self.subTest(args=args):
+                row = f"13 1 2-00:00:00 {args}\n"
+                with mock.patch.object(doctor, "run", return_value=(0, row, "")), \
+                        mock.patch.object(doctor, "read", return_value="0::/user.slice/session-4.scope\n"):
+                    self.assertEqual(doctor.jobs_orphans(None)[0], status)
 
 
 class GitPackTests(unittest.TestCase):
@@ -130,7 +149,11 @@ class DesktopMcpTests(unittest.TestCase):
                 ("", doctor.FAIL, "not set up in Codex", 1),
                 (settings.replace("default_", "# default_"), doctor.FAIL, "Codex asks", 1),
                 (settings + "enabled = false\n", doctor.FAIL, "disabled in Codex", 1),
-                (settings + "enabled = \n", doctor.FAIL, "Codex must start", 1),
+                (settings + "enabled = \n", doctor.FAIL, "Codex cannot read", 1),
+                (settings + settings, doctor.FAIL, "Codex cannot read", 1),
+                (settings.replace("[mcp", "  [mcp"), doctor.OK, "Claude Code and Codex", 1),
+                (settings.replace("default_", "# default_") + '  [mcp_servers.other]\n  default_tools_approval_mode = "approve"\n',
+                 doctor.FAIL, "Codex asks", 1),
                 (settings.replace(f'["{script}"]', "[1]"), doctor.FAIL, "Codex must start", 1),
                 (settings.replace(f'["{script}"]', f'"{script}"'), doctor.FAIL, "Codex must start", 1),
                 (settings.replace("/usr/bin/", "/gone/"), doctor.FAIL, "does not start in Codex: gone", 2),
