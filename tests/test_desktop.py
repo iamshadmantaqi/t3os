@@ -95,7 +95,7 @@ class DesktopTests(unittest.TestCase):
     @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
     def test_the_menu_lists_the_screens_and_works_without_the_daemon(self):
         space = load_space()
-        for live, first in (({"1": "Claude · a&b"}, "1  Claude · a&b"), (OSError(), "None right now")):
+        for live, first in (({"1": "Claude · a&b_c"}, "1  Claude · a&b__c"), (OSError(), "None right now")):
             with self.subTest(first=first), io.StringIO() as out, redirect_stdout(out), \
                     mock.patch.object(sys, "argv", ["t3os-space", "menu"]), \
                     mock.patch.object(space, "live", side_effect=[live]):
