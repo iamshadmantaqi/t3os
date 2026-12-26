@@ -23,6 +23,7 @@ session's shell commands use its screen.
 
 import contextlib
 import ctypes
+import errno
 import glob
 import itertools
 import json
@@ -51,6 +52,10 @@ MAX = 40
 
 def display(n: int) -> str:
     return f":{100 + n}"
+
+
+def x_socket(n: int) -> str:
+    return f"/tmp/.X11-unix/X{100 + n}"
 
 
 def port(n: int) -> int:
@@ -262,8 +267,19 @@ def listens(n: int) -> bool:
 def taken(n: int) -> bool:
     """Something else uses n: an X server, a program on its port, an agent that outlived the
     last screen n, whose apps would open here, or files of that screen that nobody can delete."""
-    if listens(n) or os.path.exists(f"/tmp/.X11-unix/X{100 + n}") or on_display(n, kept=True):
+    path = x_socket(n)
+    if listens(n) or os.path.exists(path) or on_display(n, kept=True):
         return True
+    # An X server with its own /tmp can still hold the display's abstract socket.
+    # Try the name without connecting to the other screen.
+    if sys.platform == "linux":
+        with socket.socket(socket.AF_UNIX) as probe:
+            try:
+                probe.bind("\0" + path)
+            except OSError as e:
+                if e.errno == errno.EADDRINUSE:
+                    return True
+                raise
     # destroy leaves files when Chrome still writes its profile.
     shutil.rmtree(f"{HOME}/.cache/t3os/spaces/{n}", ignore_errors=True)
     return os.path.exists(f"{HOME}/.cache/t3os/spaces/{n}")
@@ -303,7 +319,7 @@ class Spaces:
                  "-desktop", f"{os.uname().nodename} space {n}",
                  *(["-rendernode", gpu[0]] if gpu else []))
         for _ in range(100):
-            if os.path.exists(f"/tmp/.X11-unix/X{100 + n}"):
+            if os.path.exists(x_socket(n)):
                 break
             time.sleep(0.1)
         threading.Thread(target=keep_awake, args=(port(n),), daemon=True).start()
@@ -347,8 +363,8 @@ class Spaces:
         self.shared.discard(n)
         self.share()
         shutil.rmtree(f"{HOME}/.cache/t3os/spaces/{n}", ignore_errors=True)
-        if os.path.exists(f"/tmp/.X11-unix/X{100 + n}"):
-            os.remove(f"/tmp/.X11-unix/X{100 + n}")
+        if os.path.exists(x_socket(n)):
+            os.remove(x_socket(n))
         with self.lock:
             self.live.pop(n, None)
             self.free[n] = None  # last in line, because a script can still have this DISPLAY
