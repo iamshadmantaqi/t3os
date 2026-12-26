@@ -54,7 +54,13 @@ If `/var/lib/t3os/history.jsonl` is missing, start it with this line, as root wi
 ## 3. Apply
 
 1. Run `t3os doctor` and keep the output.
-2. Run `t3os update start`.
+2. Run `t3os update start <NEW>` with the full commit you checked. Stop on error.
+   If the release changed, run `t3os update` and review the new release first.
+
+   Older versions ignore the argument. If `start` succeeds without printing a target,
+   check `target.commit` on the last line of `/var/lib/t3os/history.jsonl`. If it
+   differs from NEW, run `t3os update stopped "release changed before applying files"`
+   and start over.
 3. Save every file that you will change or delete in
    `/var/lib/t3os/backup/<OLD>-to-<NEW>.tar.gz`, and list the files that you will add
    next to it. If that backup exists, an interrupted update made it. Do not overwrite
