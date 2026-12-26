@@ -206,6 +206,17 @@ class LayerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not have the layers", result.stderr)
 
+    def test_wifi_password_uses_yaml_compatible_unicode(self):
+        password = self.tmp / "password"
+        # Netplan rejects surrogate pairs and folds a literal U+0085 into a space.
+        for value, quoted in (("example🦊home", "example🦊home"), ("line\u0085break", r"line\u0085break")):
+            with self.subTest(value=value):
+                password.write_text(value + "\n")
+                result = self.build(T3OS_LAYER=str(self.tmp / "id.pub"), WIFI_SSID="Home", WIFI_PASS_FILE=str(password))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                wifi = (self.cache / "stage/t3os/wifi.yaml").read_text()
+                self.assertIn(f'password: "{quoted}"', wifi)
+
     def test_settings_that_the_pc_would_refuse_stop_the_build(self):
         layer = {"T3OS_LAYER": str(self.tmp / "id.pub")}
         for password, good in (("1234567", False), ("12345678", True), ("éééé", True), ("a" * 63, True),

@@ -311,7 +311,6 @@ print(text, end="")
 PY
 
 if [[ -n ${WIFI_SSID:-} ]]; then
-  # JSON strings are valid YAML, so json.dumps quotes the SSID and password.
   # Apple devices type ’ for ', and routers keep it, so list both spellings.
   python3 - "$WIFI_SSID" 3<<<"${WIFI_PASS:?WIFI_PASS_FILE is required with WIFI_SSID}" \
     >"$stage/t3os/wifi.yaml" <<'PY'
@@ -321,10 +320,18 @@ names = dict.fromkeys([ssid, ssid.replace("'", "’"), ssid.replace("’", "'")]
 # A name has at most 32 bytes, and ’ takes three. One name that is too long would
 # make the PC refuse all of its Wi-Fi settings.
 names = [name for name in names if len(name.encode()) <= 32] or sys.exit("build: WIFI_SSID is longer than 32 bytes")
+
+# Netplan rejects JSON surrogate pairs. Keep UTF-8 except where YAML rejects a
+# character or reads it as a space. t3os feedback also reads these strings as JSON.
+escapes = {n: f"\\u{n:04x}" for n in (*range(0x7f, 0xa0), 0xfffe, 0xffff)}
+
+def quote(value):
+    return json.dumps(value, ensure_ascii=False).translate(escapes)
+
 print("      access-points:")
 for name in names:
-    print(f"        {json.dumps(name, ensure_ascii=False)}:")
-    print(f"          password: {json.dumps(password)}")
+    print(f"        {quote(name)}:")
+    print(f"          password: {quote(password)}")
 PY
 fi
 # An OAuth secret needs tags and the flags that make its node permanent and
