@@ -720,9 +720,13 @@ def screen_control(box: Box) -> Result:
         except ValueError:
             return WARN, "no Computer Use approvals, and they can only be granted at the screen"
         return OK, f"Computer Use approved for {len(apps)} apps"
-    missing = [n for n, names in (("xdotool", ("xdotool", "ydotool")),
-                                  ("screenshot", ("import", "scrot", "grim", "maim", "xwd")))
-               if not box.which(*names)]
+    if MANIFEST.exists():
+        # desktop_mcp.py calls xdotool and ImageMagick's import by name.
+        missing = [name for name in ("xdotool", "import") if not box.which(name)]
+    else:
+        missing = [n for n, names in (("xdotool", ("xdotool", "ydotool")),
+                                      ("screenshot", ("import", "scrot", "grim", "maim", "xwd")))
+                   if not box.which(*names)]
     return (WARN, "missing " + ", ".join(missing)) if missing else (OK, "")
 
 

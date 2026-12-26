@@ -78,6 +78,25 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(doctor.shell_node(box), (doctor.OK, "v22.0.0"))
 
 
+class ScreenControlTests(unittest.TestCase):
+    def test_t3os_needs_the_commands_the_desktop_server_runs(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "MANIFEST", Path(tmp, "AGENTS.md")):
+            box = object.__new__(doctor.Box)
+            box.linux, box.path = True, tmp
+            for name in ("ydotool", "scrot"):
+                Path(tmp, name).symlink_to(sys.executable)
+            self.assertEqual(doctor.screen_control(box), (doctor.OK, ""))  # other Linux host
+
+            doctor.MANIFEST.touch()
+            self.assertEqual(doctor.screen_control(box), (doctor.WARN, "missing xdotool, import"))
+            Path(tmp, "xdotool").symlink_to(sys.executable)
+            self.assertEqual(doctor.screen_control(box), (doctor.WARN, "missing import"))
+            Path(tmp, "import").symlink_to(sys.executable)
+            self.assertEqual(doctor.screen_control(box), (doctor.OK, ""))
+            Path(tmp, "xdotool").unlink()
+            self.assertEqual(doctor.screen_control(box), (doctor.WARN, "missing xdotool"))
+
+
 class DesktopMcpTests(unittest.TestCase):
     @unittest.skipIf(sys.version_info < (3, 11), "needs tomllib")
     def test_codex_settings_are_checked_even_when_claude_works(self):
