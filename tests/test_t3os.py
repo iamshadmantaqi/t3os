@@ -473,6 +473,14 @@ class DoctorTests(unittest.TestCase):
         self.assertIn(f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", command)
         self.assertTrue(any(word.startswith("SSH_CLIENT=") for word in command))
 
+    def test_local_probe_does_not_import_files_of_the_project(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as project:
+            Path(project, "types.py").touch()
+            os.chdir(project)
+            result = doctor.check_host("local", "import json\nprint('T3RESULT {}')")
+        self.assertEqual(result, {"name": "local"})
+
     def test_mask_keeps_names_of_files_and_checks(self):
         clean = doctor.masker("box", {"attic"}, "octocat")
         plain = "t3os-desktop-setup failed in /usr/local/lib/t3os/desktop_mcp.py, linux-image-generic-hwe-26.04-edge 7.3.0-15"

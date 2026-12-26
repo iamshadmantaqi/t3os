@@ -150,7 +150,7 @@ PATH=/nonexistent
 class NetworkTests(unittest.TestCase):
     def test_bad_wifi_never_reaches_netplan_at_boot(self):
         script = (STICK / "root/usr/local/sbin/t3os-wifi").read_text()
-        script = script.replace("/sys/class/net", "net").replace("/etc/t3os/", "./")
+        script = script.replace("/sys/class/", "./").replace("/etc/t3os/", "./")
         script = script.replace("file=/etc/netplan/", "file=./")
         mocks = r"""
 udevadm() { :; }
@@ -209,6 +209,26 @@ netplan() { echo "$*"; }
             actions = "".join(check("down") for _ in range(10))
             self.assertEqual(actions.count("apply"), 4)
             self.assertNotIn("reboot", actions)
+
+    def test_wifi_that_is_soft_blocked_gets_unblocked_at_every_boot(self):
+        script = (STICK / "root/usr/local/sbin/t3os-wifi").read_text()
+        for path in ("/sys/class", "/etc/t3os", "file=/etc"):
+            script = script.replace(path, path.replace("/", "./", 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder in ("sys/class/net/wlp2s0", "etc/t3os", "etc/netplan"):
+                Path(tmp, folder).mkdir(parents=True)
+            Path(tmp, "etc/t3os/wifi.yaml").write_text("      access-points: {}\n")
+            radios = {"rfkill0": "wlan", "rfkill1": "wlan", "rfkill2": "bluetooth"}
+            for applied in ("generate\napply\n", ""):  # the second boot changes no file
+                for radio, kind in radios.items():
+                    folder = Path(tmp, "sys/class/rfkill", radio)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / "type").write_text(kind + "\n")
+                    (folder / "soft").write_text("1\n")
+                out = subprocess.check_output(["sh", "-c", 'udevadm() { :; }\nnetplan() { echo "$1"; }\n' + script], cwd=tmp, text=True)
+                self.assertEqual(out, applied)
+                soft = [Path(tmp, "sys/class/rfkill", radio, "soft").read_text().strip() for radio in radios]
+                self.assertEqual(soft, ["0", "0", "1"])
 
 
 class KernelCheckTests(unittest.TestCase):

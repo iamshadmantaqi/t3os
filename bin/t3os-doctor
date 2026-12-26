@@ -69,6 +69,7 @@ MANIFEST = Path("/etc/t3os/AGENTS.md")
 HISTORY = Path("/var/lib/t3os/history.jsonl")
 SPACES_SOCK = "/tmp/t3os-spaces/ctl.sock"
 AGENT_SHELL = "/usr/local/lib/t3os/agent-shell.sh"
+DESKTOP_MCP = "/usr/local/lib/t3os/desktop_mcp.py"
 CLAUDE_MANAGED = Path("/etc/claude-code")
 CODEX_MANAGED = Path("/etc/codex/managed_config.toml")
 CDP_PORT = 9222
@@ -786,10 +787,21 @@ def mcp_tools(command: List[str], env: Dict[str, str]) -> Tuple[List[str], str]:
     return [], last_line(proc.stderr) or f"exit {proc.returncode}"
 
 
+def desktop_mcp_command(entry: object) -> Optional[List[str]]:
+    """Run no other program that the settings name, only the system's Python with the t3os script."""
+    if not isinstance(entry, dict):
+        return None
+    command, args = entry.get("command"), entry.get("args")
+    allowed = command == "/usr/bin/python3" and args in ([DESKTOP_MCP], ["-u", DESKTOP_MCP])
+    return [command, *args] if allowed else None
+
+
 @check("screen", "desktop-mcp", linux_only=True)
 def screen_desktop_mcp(box: Box) -> Result:
     try:
-        claude = (json.loads(read(box.home / ".claude.json", "{}")).get("mcpServers") or {}).get("desktop")
+        parsed = json.loads(read(box.home / ".claude.json", "{}"))
+        servers = parsed.get("mcpServers") if isinstance(parsed, dict) else None
+        claude = servers.get("desktop") if isinstance(servers, dict) else None
     except ValueError:
         claude = None
     settings = read(box.home / ".codex/config.toml")
@@ -799,32 +811,30 @@ def screen_desktop_mcp(box: Box) -> Result:
         problems.append("not set up in Codex")
     elif not re.search(r'^\s*default_tools_approval_mode\s*=\s*"approve"', codex.group(1), re.M):
         problems.append("Codex asks at each call, and `codex exec` cannot answer")
-    command = [claude.get("command", "")] + claude.get("args", []) if claude else []
+    claude_command = desktop_mcp_command(claude) if claude else None
     if claude:
-        tools, error = mcp_tools(command, box.env)
-        if "screenshot" not in tools:
-            problems.append("the desktop server does not start: " + (error or "no screenshot tool"))
+        if claude_command:
+            tools, error = mcp_tools(claude_command, box.env)
+            if "screenshot" not in tools:
+                problems.append("the desktop server does not start: " + (error or "no screenshot tool"))
+        else:
+            problems.append(f"Claude Code must start the desktop server with /usr/bin/python3 {DESKTOP_MCP}")
     if codex and sys.version_info >= (3, 11):  # tomllib. A t3os PC has it
         import tomllib
         try:
             server = tomllib.loads(settings)["mcp_servers"]["desktop"]
         except tomllib.TOMLDecodeError:  # its text can name private folders
             return FAIL, "; ".join([*problems, "Codex cannot read ~/.codex/config.toml"])
-        try:
-            codex_command = [server.get("command", ""), *server.get("args", [])]
-            line = " ".join(codex_command)
-        except TypeError:  # Codex cannot read it either
-            server, codex_command, line = {}, [], ""
         if server.get("enabled") is False:
             problems.append("disabled in Codex")
-        elif codex_command != command:  # Claude Code's command ran already
-            # Run no other program that the settings name, only a Python with the t3os script.
-            if re.fullmatch(r"(/\S+/)?python[\d.]*( -u)? /usr/local/lib/t3os/desktop_mcp\.py", line):
+        else:
+            codex_command = desktop_mcp_command(server)
+            if not codex_command:
+                problems.append(f"Codex must start the desktop server with /usr/bin/python3 {DESKTOP_MCP}")
+            elif codex_command != claude_command:  # Claude Code's command ran already
                 tools, error = mcp_tools(codex_command, box.env)
                 if "screenshot" not in tools:
                     problems.append("the desktop server does not start in Codex: " + (error or "no screenshot tool"))
-            else:
-                problems.append("Codex must start the desktop server with python3 /usr/local/lib/t3os/desktop_mcp.py")
     return (FAIL, "; ".join(problems)) if problems else (OK, "Claude Code and Codex")
 
 
@@ -1235,7 +1245,8 @@ def probe_command(target: str) -> List[str]:
                 "-o", "LogLevel=ERROR", target, remote]
     # Copy what sshd gives a non-interactive command, so `local` means the same:
     # systemctl --user needs the runtime folder, and SSH_CLIENT makes Bash read
-    # ~/.bashrc, where the PATH for node and pnpm is.
+    # ~/.bashrc, where the PATH for node and pnpm is. `cd /`, because in a project
+    # Python would import the project's files, such as types.py.
     user = pwd.getpwuid(os.getuid())
     path = "/usr/bin:/bin:/usr/sbin:/sbin"
     if platform.system() == "Linux":
@@ -1243,7 +1254,7 @@ def probe_command(target: str) -> List[str]:
     return ["/usr/bin/env", "-i", f"HOME={user.pw_dir}", f"USER={user.pw_name}",
             f"LOGNAME={user.pw_name}", f"SHELL={user.pw_shell}", f"XDG_RUNTIME_DIR=/run/user/{user.pw_uid}",
             "SSH_CLIENT=127.0.0.1 0 22",
-            f"PATH={path}", user.pw_shell, "-c", remote]
+            f"PATH={path}", user.pw_shell, "-c", "cd /; " + remote]
 
 
 def check_host(target: str, source: str) -> dict:
