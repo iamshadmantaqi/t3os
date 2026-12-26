@@ -87,6 +87,22 @@ class DesktopMcpTests(unittest.TestCase):
             status.assert_called_with(["tailscale", "serve", "status", "--json"],
                                       stderr=subprocess.DEVNULL, timeout=2)
 
+    def test_click_answers_after_x_shows_the_button_as_released(self):
+        server = load_server()
+        with mock.patch.object(server, "run", side_effect=[b"", subprocess.TimeoutExpired("X", 15)]) as run:
+            with self.assertRaisesRegex(RuntimeError, "did not arrive"):
+                server.click(20, 30, "right")
+        self.assertEqual(run.call_args_list, [
+            mock.call("xdotool", "mousemove", "20", "30", "click", "--repeat", "1", "3"),
+            mock.call(sys.executable, "-IS", str(SERVER.with_name("wait_button.py")), "3", timeout=15)])
+
+        def new_screen(*args, **kwargs):  # the old one died after the click
+            if args[0] == sys.executable:
+                server.notices.append("Your old screen is gone.")
+
+        with mock.patch.object(server, "run", side_effect=new_screen):
+            self.assertEqual(server.click(20, 30), "ok\nYour old screen is gone.")
+
     def test_text_outside_ascii_gets_its_own_keys_before_it_is_typed(self):
         server = load_server()
         server.SHARED_DISPLAY = None
@@ -99,6 +115,9 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(server, "run", run), mock.patch.object(server, "KEYS_WAIT", 0):
             server.type_text("plain")
             self.assertEqual([c[-1] for c in calls], ["plain"])  # ASCII needs no new keys
+            calls.clear()
+            server.type_text("\u00e9")
+            self.assertEqual(calls[-1], ("xmodmap", "-e", "keycode 8 = "))  # not the unused key 97
             calls.clear()
             server.type_text("\u00e9a\u0436\x92\u00e9\U0001f680b")  # 3 characters, 2 spare keys. \x92 has no key name
         self.assertEqual([c[-1] if c[0] == "xdotool" else c[2::2] for c in calls[1:]], [
