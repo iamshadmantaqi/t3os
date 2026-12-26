@@ -130,6 +130,14 @@ class DesktopMcpTests(unittest.TestCase):
             server.type_text("\u00e9")
         self.assertEqual([c[0] for c in calls], ["xdotool"])
 
+    def test_a_line_break_types_a_return_key(self):
+        server = load_server()
+        typed = []
+        with mock.patch.object(server, "type_keys", typed.append):
+            server.SHARED_DISPLAY = ":99"
+            server.type_text("one\ntwo\r\n\nfour")
+        self.assertEqual(typed, ["one\rtwo\r\rfour"])  # GTK ignores the Linefeed that xdotool makes of \n
+
     def test_key_reports_a_name_xdotool_ignored_even_when_it_exits_zero(self):
         server = load_server()
         server.SHARED_DISPLAY = ":101"
@@ -167,6 +175,31 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", run):
             self.assertEqual(server.windows(), "0x40000c 2 -4 604 289 notes")
 
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_screenshot_fails_when_its_screen_is_replaced_during_it(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        alive, dies = [True], [False]  # the X server, and whether it dies after the next capture
+
+        def run(*args: str) -> bytes:
+            server.display()
+            if dies.pop():
+                alive[0] = False
+            dies.append(False)
+            return b"png"
+
+        def daemon(msg: dict) -> dict:
+            alive[0] = True
+            return {"n": 1, "display": ":101", "conn": object()}  # the old number can be free again
+
+        with mock.patch.multiple(server, run=run, daemon=daemon, drop=server.space.clear, owned=lambda: True,
+                                 answers=lambda path: alive[0], app_windows=lambda *a, **k: ["0x1"]):
+            server.display()
+            dies[0] = True
+            with self.assertRaisesRegex(RuntimeError, "(?s)replaced.*old screen is gone"):
+                server.screenshot()
+            self.assertEqual(server.screenshot().data, b"png")
+
     def test_one_non_utf8_title_does_not_hide_the_other_windows(self):
         server = load_server()
         server.SHARED_DISPLAY = ":101"
@@ -193,6 +226,24 @@ class DesktopMcpTests(unittest.TestCase):
                 self.assertTrue(server.answers(str(path)))
             self.assertTrue(path.exists())
             self.assertFalse(server.answers(str(path)))
+
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_apps_still_open_after_the_session_folder_is_removed(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve() / "worktree"
+            work.mkdir()
+            os.chdir(work)
+            work.rmdir()
+            with mock.patch.object(server, "owned", return_value=False), \
+                    mock.patch.object(server, "daemon", return_value={"n": 1, "display": ":101"}) as daemon:
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], "/")
+                work.mkdir()  # the branch with this folder is back
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], str(work))
 
     def test_function_keys_are_sent_by_keycode_because_xdotool_adds_alt_to_their_names(self):
         server = load_server()
