@@ -135,6 +135,14 @@ class SpaceDaemonTests(unittest.TestCase):
         self.mocks["subprocess"].run.return_value.stdout = ""
         self.addCleanup(mocks.stop)
 
+    def only(self, numbers: int) -> None:
+        """Leaves this many screen numbers. The real screens of the PC that runs the test do not count."""
+        self.space.MAX, real = numbers, os.path.exists
+        for patch in (mock.patch.object(self.space, "listens", return_value=False),
+                      mock.patch("os.path.exists", lambda p: not str(p).startswith("/tmp/.X11-unix/") and real(p))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         self.space.own_dir()
         with mock.patch("os.getuid", return_value=os.getuid() + 1), self.assertRaises(SystemExit):
@@ -180,14 +188,28 @@ class SpaceDaemonTests(unittest.TestCase):
             spaces.destroy(a)
         self.assertEqual(run(first), default)  # xvfb-run can use the number now
 
+    def test_the_number_of_a_closed_screen_is_given_out_last(self):
+        self.only(3)
+        spaces = self.space.Spaces()
+        a, b = spaces.create("a"), spaces.create("b")
+        spaces.destroy(b)
+        spaces.destroy(a)
+        self.assertNotIn(spaces.create("c"), (a, b))  # unused first
+        self.assertEqual(spaces.create("d"), b)  # then the one free longest
+        self.assertEqual(spaces.create("e"), a)
+        with self.assertRaisesRegex(RuntimeError, "all 3 spaces"):
+            spaces.create("f")
+
     def test_a_new_screen_never_gets_the_files_of_an_old_one(self):
+        self.only(1)  # so the next screen must get the old number
         spaces = self.space.Spaces()
         n = spaces.create("Claude")
         folder = self.home / f".cache/t3os/spaces/{n}"
         (folder / "chrome").mkdir()
         with mock.patch.object(self.space.shutil, "rmtree"):  # as when a file cannot be deleted
             spaces.destroy(n)
-            self.assertNotEqual(spaces.create("Codex"), n)
+            with self.assertRaises(RuntimeError):
+                spaces.create("Codex")
         self.assertEqual(spaces.create("Codex"), n)
         self.assertEqual(list(folder.iterdir()), [])
 
@@ -202,7 +224,7 @@ class SpaceDaemonTests(unittest.TestCase):
     def test_closing_the_newest_screen_does_not_leave_its_number_to_the_session(self):
         spaces = self.space.Spaces()
         spaces.create("Claude", "session")
-        spaces.destroy(spaces.create("Claude", "session"))  # the next agent gets this number
+        spaces.destroy(spaces.create("Claude", "session"))
         self.assertEqual(list(self.by_key.iterdir()), [])
 
     def test_an_app_goes_on_after_the_command_that_started_it_ends(self):

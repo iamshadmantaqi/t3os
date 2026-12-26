@@ -272,6 +272,7 @@ def taken(n: int) -> bool:
 class Spaces:
     def __init__(self) -> None:
         self.live: dict[int, str] = {}  # n -> label
+        self.free = dict.fromkeys(range(1, MAX + 1))  # in the order they became free
         self.keys: dict[int, str] = {}  # n -> agent session key
         self.lock = threading.Lock()
         self.shared: set[int] = set()  # the tailnet can reach these
@@ -279,9 +280,10 @@ class Spaces:
 
     def create(self, label: str, key: str = "") -> int:
         with self.lock:
-            n = next((n for n in range(1, MAX + 1) if n not in self.live and not taken(n)), None)
+            n = next((n for n in self.free if not taken(n)), None)
             if n is None:
                 raise RuntimeError(f"all {MAX} spaces are in use")
+            del self.free[n]
             self.live[n] = label
         try:
             self.start(n, key)
@@ -349,6 +351,7 @@ class Spaces:
             os.remove(f"/tmp/.X11-unix/X{100 + n}")
         with self.lock:
             self.live.pop(n, None)
+            self.free[n] = None  # last in line, because a script can still have this DISPLAY
 
 
 SPACES = Spaces()
