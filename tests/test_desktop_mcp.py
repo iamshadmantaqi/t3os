@@ -49,6 +49,30 @@ class DesktopMcpTests(unittest.TestCase):
         self.assertTrue(replies[1]["result"]["isError"])
         self.assertEqual(replies[2]["error"]["code"], -32601)
 
+    def test_screen_info_checks_the_current_forward_for_this_screen(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        server.current = lambda: {"n": 1, "display": ":101", "port": 5911}
+        with mock.patch.object(server.os, "uname") as uname, mock.patch.object(subprocess, "run") as x11, \
+                mock.patch.object(subprocess, "check_output") as status:
+            uname.return_value.nodename = "example"
+            x11.return_value.returncode = 0
+            for result in (b'null', b'{}', b'bad json', b'{"TCP":{"5911":{"TCPForward":"localhost:5912"}}}',
+                           FileNotFoundError(), PermissionError(), subprocess.CalledProcessError(1, "tailscale"),
+                           subprocess.TimeoutExpired("tailscale", 2)):
+                with self.subTest(result=result):
+                    status.side_effect = [result]
+                    info = server.screen_info()
+                    self.assertNotIn("vnc://example", info)
+                    self.assertIn("5911:localhost:5911", info)
+                    self.assertIn("vnc://localhost:5911", info)
+                    self.assertIn("DISPLAY=:101", info)
+            # The daemon's next retry can fix sharing without recreating the screen.
+            status.side_effect = [b'{"TCP":{"5911":{"TCPForward":"localhost:5911"}}}']
+            self.assertIn("vnc://example:5911", server.screen_info())
+            status.assert_called_with(["tailscale", "serve", "status", "--json"],
+                                      stderr=subprocess.DEVNULL, timeout=2)
+
     def test_text_outside_ascii_gets_its_own_keys_before_it_is_typed(self):
         server = load_server()
         server.SHARED_DISPLAY = None
