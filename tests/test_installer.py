@@ -473,6 +473,18 @@ wait $two
                 self.assertEqual((result.returncode, Path(tmp, "done").exists(), Path(tmp, "retry").exists()),
                                  (0, True, False) if done else (1, False, True), result.stderr)
 
+    def test_a_name_with_the_word_incomplete_does_not_make_the_ready_screen_yellow(self):
+        console = (STICK / "root/usr/local/lib/t3os/console").read_text() \
+            .replace("/etc/issue", "issue").replace("/usr/local/lib/t3os/release", "echo test")
+        rest = "ssh sam@incomplete-box (no Tailscale key on the stick: local network only)"
+        for status, title in (
+                (f"ready: {rest}", "42m  READY "),
+                (f"incomplete, desktop failed (see /var/lib/t3os/desktop.log): {rest}", "43m  READY, BUT SOMETHING IS MISSING "),
+                (f"dev tools incomplete (see /var/lib/t3os/tools.log): {rest}", "43m  READY, BUT SOMETHING IS MISSING ")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                subprocess.run(["bash", "-c", console, "console", status], cwd=tmp, check=True)
+                self.assertIn(title, Path(tmp, "issue").read_text())
+
     def test_the_ping_says_only_that_an_install_finished(self):
         text = (STICK / "root/usr/local/sbin/t3os-firstboot").read_text()
         ping = "count_install() {" + text.split("\ncount_install() {", 1)[1].split("\nEOF\n}\n", 1)[0] + "\nEOF\n}\n"
@@ -518,3 +530,22 @@ class DevToolsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         missing = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("  MISS")]
         self.assertEqual(missing, ["fnm", "yt-dlp"], result.stdout + result.stderr)
+
+    def test_a_failed_playwright_chromium_download_fails_verification(self):
+        stubs = dict.fromkeys("git gh delta lazygit tig rg fd jq btop tmux fnm ffmpeg yt-dlp cloc tokei just curl hyperfine go vp pnpm opencode".split(), "") | {
+            "uname": '[ "$1" = -s ] && echo Linux || echo x86_64',
+            "bun": "mkdir -p ~/.bun/bin; cp $0 ~/.bun/bin/ccusage",
+            "npx": "exit 1",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in stubs.items():
+                Path(tmp, name).write_text(f"#!/bin/sh\n{text}\n")
+                Path(tmp, name).chmod(0o755)
+            for name in ("bash", "cat", "chmod", "cp", "install", "mkdir", "mktemp", "rm"):
+                Path(tmp, name).symlink_to(shutil.which(name))
+            result = subprocess.run(["bash", str(STICK / "install-linux-user.sh")], text=True, capture_output=True,
+                                    env={"HOME": tmp, "PATH": tmp})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        missing = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("  MISS")]
+        self.assertEqual(missing, ["playwright-chromium"], result.stdout + result.stderr)
+        self.assertNotIn("All common tools present.", result.stdout)

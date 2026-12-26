@@ -50,10 +50,12 @@ ours() { # <reply of ask>
     return 1
   fi
   if [[ $its_name == t3os && $name != t3os ]]; then
-    [[ $1 != *$'\nrestarted' ]]
-  else
-    [[ -z $name || $its_name == "$name" ]] && name=$its_name
+    # Any PC from this stick can still be called t3os. Save its progress, but
+    # keep looking for our PC and for those that were ready when we started.
+    if [[ -z $address && $1 != *$'\nrestarted' ]]; then pending=${pending:-$1}; fi
+    return 1
   fi
+  [[ -z $name || $its_name == "$name" ]] && name=$its_name
 }
 say() { printf '%3d min  %s\n' $((SECONDS / 60)) "$*"; }
 
@@ -61,6 +63,7 @@ address='' last='' misses=0 changed=$SECONDS warned='' old='' first=1
 say "waiting for the PC (no network while Ubuntu installs)"
 while ((SECONDS < 5400)); do
   if [[ -z $address ]]; then
+    pending=''
     for found in $("$here/find.sh" 2>/dev/null | cut -d' ' -f1); do
       reply=$(ask "$found" "$@") && ours "$reply" || continue
       address=$found
@@ -68,17 +71,20 @@ while ((SECONDS < 5400)); do
       break
     done
     first=
+    [[ -n $address ]] || reply=$pending
   elif ! reply=$(ask "$address" "$@") || ! ours "$reply"; then
     reply=''
+  fi
+  if [[ -n $reply ]]; then
+    step=$(sed -n 3p <<<"$reply")
+    if [[ $step != "$last" ]]; then
+      say "$step"
+      last=$step changed=$SECONDS warned=''
+    fi
   fi
   if [[ -n $address ]]; then
     if [[ -n $reply ]]; then
       misses=0
-      step=$(sed -n 3p <<<"$reply")
-      if [[ $step != "$last" ]]; then
-        say "$step"
-        last=$step changed=$SECONDS warned=''
-      fi
       if [[ $reply == *$'\nrestarted' ]]; then
         # The other texts say what is missing. Repeat them, they can be far above.
         code=0

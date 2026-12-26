@@ -193,8 +193,11 @@ const dns = require('node:dns').promises;
 const lookup = dns.lookup;
 dns.lookup = (host, opts) => (opts?.family === 6 && opts.all ? Promise.resolve([]) : lookup(host, opts));
 JS
-NODE_OPTIONS="${NODE_OPTIONS:-} --require $TMP/pw-ipv4.cjs" npx -y playwright@latest install --no-remove chromium \
-  || warn "Playwright Chromium download failed. Fallback: a distro chromium (/usr/bin/chromium) via executablePath."
+playwright_chromium_ok=1
+if ! NODE_OPTIONS="${NODE_OPTIONS:-} --require $TMP/pw-ipv4.cjs" npx -y playwright@latest install --no-remove chromium; then
+  warn "Playwright Chromium download failed. Fallback: a distro chromium (/usr/bin/chromium) via executablePath."
+  playwright_chromium_ok=0
+fi
 
 if ! have ccusage; then
   log "Installing ccusage"
@@ -211,6 +214,12 @@ for tool in git gh delta lazygit tig rg fd jq btop tmux fnm ffmpeg yt-dlp cloc t
     failures=$((failures + 1))
   fi
 done
+if (( playwright_chromium_ok )); then
+  printf '  ok   playwright-chromium\n'
+else
+  printf '  MISS playwright-chromium\n'
+  failures=$((failures + 1))
+fi
 
 if (( failures > 0 )); then
   printf '\n%d tool(s) missing (git/gh/btop/tmux/curl need the distro package manager if absent).\n' "$failures"
