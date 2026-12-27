@@ -132,8 +132,12 @@ T3 Code, Claude Code, Codex and Chrome have their own rules.
    This signs out `gh` on your other computers too.
 4. Revoke the Claude and Codex logins in your account settings, and any API key
    that was on the PC.
-5. Remove the PC in T3 Code under **Settings → Environments**.
-6. Change your Wi-Fi password if the stick had it.
+5. Remove the PC in T3 Code under **Settings → Environments** on each device. If you used
+   T3 Connect, the PC is still on your account. Open your account menu, then
+   **T3 Connect**, and click **Deregister** next to the PC.
+6. If agents on the PC could send work to another computer, open **Settings → Sharing &
+   access** on that computer and revoke the PC. It is in the list under its name.
+7. Change your Wi-Fi password if the stick had it.
 
 ## What t3os changes in Ubuntu
 
