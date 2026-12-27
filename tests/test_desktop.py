@@ -51,6 +51,19 @@ class DesktopTests(unittest.TestCase):
         header = (ROOT / "usr/local/share/t3os/desktop.png").read_bytes()[16:24]
         self.assertEqual("%dx%d" % struct.unpack(">II", header), SIZE)
 
+    def test_the_main_screen_waits_for_the_drivers_and_not_for_a_gpu(self):
+        unit = (ROOT / "etc/systemd/user/t3os-display.service").read_text()
+        command = re.search(r"^ExecStart=/bin/sh -c '(.*?)'$", unit, re.M | re.S).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            command = command.replace("\\\n", "").replace("$$", "$").replace("/dev/dri", tmp)
+            command = command.replace("/usr/bin/Xvnc", "echo")
+            for driver, option in (("", ""), (f"touch {tmp}/renderD128", f" -rendernode {tmp}/renderD128")):
+                with self.subTest(driver=driver):
+                    tools = f"sleep() {{ echo waits; }}\nudevadm() {{ {driver or ':'}; }}\n"
+                    out = subprocess.check_output(["sh", "-c", tools + command], text=True)
+                    self.assertTrue(out.startswith(":99 "), out[:20])
+                    self.assertTrue(out.endswith(f"-desktop %H{option}\n"), out)
+
     def test_the_bar_and_the_windows_mark_the_active_one_with_the_same_colors(self):
         bar = (ROOT / "etc/xdg/t3os/tint2rc").read_text()
         theme = (ROOT / "usr/local/share/themes/t3os/openbox-3/themerc").read_text()

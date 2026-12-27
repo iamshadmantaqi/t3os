@@ -109,7 +109,7 @@ done
 # Now chrony may work. If not, this boot waits 3 minutes for it.
 block_time -D
 box 'sudo systemctl restart chrony'
-# The agent screen waits 30 s for a GPU, so wait for the user services too.
+# SSH can answer before the user services are up, so wait for them too.
 box 'timeout 300 systemctl is-system-running --wait || systemctl --failed --no-legend
   timeout 300 systemctl --user is-system-running --wait || systemctl --user --failed --no-legend' || true
 box 'journalctl -b all -o short-iso --no-pager; journalctl --user -b all --no-pager' >"$work/journal.log" || true
