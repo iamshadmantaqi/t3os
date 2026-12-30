@@ -261,6 +261,17 @@ class LayerTests(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, good, result.stderr)
                 self.assertEqual("cannot have a colon or a control character" in result.stderr, not good)
 
+    def test_names_survive_a_computer_without_utf8(self):
+        config = self.tmp / "build.env"
+        config.write_text('T3OS_NAME="Zoë 🎉"\nWIFI_SSID="Zoë\'s iPhone"\nWIFI_PASS="correct horse"\n', encoding="utf-8")
+        # The second one stands in for a computer with a Latin-1 locale.
+        for env in ({"PYTHONIOENCODING": "latin-1"}, {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}):
+            with self.subTest(env=env):
+                result = self.build(T3OS_LAYER=str(self.tmp / "id.pub"), T3OS_CONFIG=str(config), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for file, text in (("autoinstall.yaml", 'realname: "Zoë 🎉"'), ("t3os/wifi.yaml", '"Zoë’s iPhone":')):
+                    self.assertIn(text, (self.cache / "stage" / file).read_text(encoding="utf-8"))
+
     def test_says_which_ssh_keys_it_skips(self):
         keys = self.tmp / "keys"
         keys.write_text('# mine\n\nssh-ed25519 AAAA test\nfrom="10.0.0.0/8" ssh-ed25519 BBBB\n')

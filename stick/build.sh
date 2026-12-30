@@ -43,6 +43,9 @@
 # EXTRA_CMDLINE adds kernel flags, for example console=ttyS0 for a VM test.
 # Needs xorriso, curl, ssh-keygen, and python3. Works on macOS and Linux.
 set -euo pipefail
+# The installer reads UTF-8, so Python does too, whatever the settings of this computer say.
+export PYTHONUTF8=1
+unset PYTHONIOENCODING
 here=$(cd "$(dirname "$0")" && pwd)
 cache=$here/.cache
 iso_name=ubuntu-26.04-live-server-amd64.iso
@@ -160,7 +163,6 @@ allowed = {
     "WIFI_SSID", "WIFI_PASS_FILE", "WIFI_PASS", "TS_AUTHKEY_FILE", "TS_AUTHKEY",
     "TS_TAGS", "T3OS_HOME", "EXTRA_CMDLINE", "T3OS_INSTALL_PING", "DO_NOT_TRACK", "T3OS_LAYER",
 }
-sys.stdout.reconfigure(encoding="utf-8")
 with open(sys.argv[1]) as f:
     for line_no, line in enumerate(f, 1):
         try:
@@ -323,7 +325,6 @@ escapes = {n: f"\\u{n:04x}" for n in (*range(0x7f, 0xa0), 0xfffe, 0xffff)}
 realname = json.dumps(name, ensure_ascii=False).translate(escapes)
 for k, v in {"@USER@": json.dumps(user), "@NAME@": realname, "@TIMEZONE@": zone, "@PASSWORD_HASH@": json.dumps(hash)}.items():
     text = text.replace(k, v)
-sys.stdout.reconfigure(encoding="utf-8")
 print(text, end="")
 PY
 

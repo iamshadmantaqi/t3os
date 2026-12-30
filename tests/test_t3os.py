@@ -590,6 +590,9 @@ class DoctorTests(unittest.TestCase):
             result = doctor.check_host("local", "import json\nprint('T3RESULT {}')")
         self.assertEqual(result, {"name": "local"})
 
+    def test_the_ssh_probe_does_not_import_files_of_the_home_folder(self):
+        self.assertTrue(doctor.probe_command("box")[-1].startswith("cd /"))
+
     def test_mask_keeps_names_of_files_and_checks(self):
         clean = doctor.masker("box", {"attic"}, "octocat")
         plain = "t3os-desktop-setup failed in /usr/local/lib/t3os/desktop_mcp.py, linux-image-generic-hwe-26.04-edge 7.3.0-15"

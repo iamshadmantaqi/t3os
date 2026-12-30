@@ -385,8 +385,14 @@ def boot_time_sync(box: Box) -> Result:
 @check("boot", "tailscale")
 def boot_tailscale(box: Box) -> Result:
     # The macOS app binary crashes when started through a symlink, so resolve it.
-    cli = os.path.realpath(box.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
-    rc, out, err = run([cli, "status", "--json"], env=box.env)
+    cli = box.which("tailscale")
+    if not cli and not box.linux:
+        app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        if os.path.isfile(app):
+            cli = app
+    if not cli:
+        return FAIL, "tailscale not installed"
+    rc, out, err = run([os.path.realpath(cli), "status", "--json"], env=box.env)
     try:
         status = json.loads(out)
     except ValueError:
@@ -1104,14 +1110,15 @@ def jobs_orphans(box: Box) -> Result:
 def jobs_oom(box: Box) -> Result:
     # `-k` implies the current boot. Keep evidence from before a reboot, too.
     journal = ["journalctl", "-q", "-o", "cat", "--since", "-30d", "_TRANSPORT=kernel"]
-    rc, kernel, err = run(journal + ["--grep", "out of memory: killed|blocked for more than"], timeout=20)
+    # All in lower case, because one capital letter makes --grep case-sensitive.
+    rc, kernel, err = run(journal + ["--grep", "out of memory: killed|blocked( in i/o wait)? for more than"], timeout=20)
     if rc == 1 and err:
         # Some builds of journalctl lack PCRE2.
         rc, kernel, err = run(journal, timeout=20)
     oomd_rc, oomd, _ = run(["journalctl", "-q", "-o", "cat", "-u", "systemd-oomd", "--since", "-30d"], timeout=20)
     kills = kernel.lower().count("out of memory: killed") + sum("Killed" in l for l in oomd.splitlines())
     issues = [f"{kills} OOM kills in 30 days"] if kills else []
-    stalls = re.findall(r"INFO: task (.+?):\d+ blocked for more than (\d+) seconds", kernel)
+    stalls = re.findall(r"INFO: task (.+?):\d+ blocked(?: in I/O wait)? for more than (\d+) seconds", kernel)
     if stalls:
         name, seconds = max(stalls, key=lambda match: int(match[1]))
         issues.append(f"{name} blocked for over {seconds}s. Check the kernel journal and storage jobs")
@@ -1346,7 +1353,7 @@ def probe() -> dict:
 
 
 def probe_command(target: str) -> List[str]:
-    remote = "python3 - --probe"
+    remote = "cd /; python3 - --probe"
     if target != "local":
         return ["ssh", "-T", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_TIMEOUT}",
                 "-o", "LogLevel=ERROR", target, remote]
@@ -1361,7 +1368,7 @@ def probe_command(target: str) -> List[str]:
     return ["/usr/bin/env", "-i", f"HOME={user.pw_dir}", f"USER={user.pw_name}",
             f"LOGNAME={user.pw_name}", f"SHELL={user.pw_shell}", f"XDG_RUNTIME_DIR=/run/user/{user.pw_uid}",
             "SSH_CLIENT=127.0.0.1 0 22",
-            f"PATH={path}", user.pw_shell, "-c", "cd /; " + remote]
+            f"PATH={path}", user.pw_shell, "-c", remote]
 
 
 def check_host(target: str, source: str) -> dict:

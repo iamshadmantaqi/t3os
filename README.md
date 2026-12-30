@@ -123,8 +123,9 @@ Ultra) and two servers run versions from before 0.0.1.
 - **The firewall trusts your own network.** People in the same office or house can open a
   server that an agent starts. [Open a port or turn it off](docs/security.md#the-firewall)
 - **No disk encryption.** Whoever takes the PC can read the logins on it.
-- **One disk.** The installer picks the largest internal SSD. It never picks a USB drive.
-  Disconnect all other disks. ERASE does not start while there is more than one. Before
+- **One disk.** The installer picks the largest internal SSD of 60 GB or more, or else
+  the largest internal disk. It never picks a USB drive. Disconnect all other disks.
+  ERASE does not start while there is more than one. Before
   you connect an old one again, read
   [this catch](#the-pc-does-not-start-with-a-disk-from-an-older-ubuntu).
 - **Wi-Fi needs a normal password.** Networks with a login page do not work.
@@ -287,8 +288,12 @@ virtual machine on 2026-12-20. Where no real hardware was tested, the text says 
 
 - **You see:** the PC looks offline in T3 Code, but SSH works.
 - **Check:** `t3 connect status` says `missing from public DNS`.
-- **Do:** `t3 service restart`. The PC is back after about 30 seconds.
-- **Open:** T3 Code does not repair this by itself yet.
+- **Do:** wait. T3 Code 0.1.18 and newer repairs this by itself: it asks for the address
+  again after 5 minutes, and it can take 30 more to appear everywhere. If it stays away, turn
+  T3 Connect off and on in Settings. If you have only SSH, run `t3 connect link` and then
+  `t3 service restart`. If `t3 service status` shows an older version or `restart-pending`,
+  run `t3 update --yes`. A restart and an update both stop running agent turns.
+- **Open:** nobody knows yet why the address disappears.
 
 ### The PC leaves your tailnet after 180 days
 
