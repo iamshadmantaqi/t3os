@@ -72,6 +72,64 @@ class VncTests(unittest.TestCase):
             box.linux = False
             self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "Screen Sharing on"))
 
+    def test_t3os_does_not_warn_about_unrelated_listeners(self):
+        box = object.__new__(doctor.Box)
+        box.linux = True
+        with mock.patch.object(doctor, "MANIFEST", _path), mock.patch.object(doctor, "run") as run:
+            for port in (5900, 5910, 5951, 5984):  # 5984 is CouchDB
+                with self.subTest(port=port):
+                    run.return_value = (0, f"LISTEN 0 5 0.0.0.0:{port} 0.0.0.0:*\n", "")
+                    self.assertEqual(doctor.screen_vnc(box)[0], doctor.OK)
+
+    def test_t3os_warns_when_vnc_listens_outside_loopback(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "run") as run, \
+                mock.patch.object(doctor, "MANIFEST", Path(tmp, "AGENTS.md")):
+            box = object.__new__(doctor.Box)
+            box.linux, box.home = True, Path(tmp)
+            password = box.home / ".config/t3os/vncpasswd"
+            password.parent.mkdir(parents=True)
+            password.write_bytes(b"12345678")
+
+            # Other Linux hosts may intentionally expose VNC on LAN.
+            run.return_value = (0, "LISTEN 0 5 0.0.0.0:5999 0.0.0.0:*\n", "")
+            self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "VNC on 5999"))
+
+            doctor.MANIFEST.touch()
+            tailnet_ip = "100." + "64.0.1"
+            for ss_out, expected in (
+                ("LISTEN 0 5 127.0.0.1:5999 0.0.0.0:*\nLISTEN 0 5 [::1]:5999 [::]:*\n"
+                 f"LISTEN 0 5 {tailnet_ip}%tailscale0:5999 0.0.0.0:*\n"
+                 "LISTEN 0 5 [2001:db8::1]%tailscale0:5914 [::]:*\n"
+                 "LISTEN 0 5 [2001:db8::1%tailscale0]:5915 [::]:*\n"
+                 "LISTEN 0 5 127.0.0.1%lo:5911 0.0.0.0:*\nLISTEN 0 5 [::1]%lo:5912 [::]:*\n"
+                 "LISTEN 0 5 [::ffff:127.0.0.1]:5913 [::]:*\n"
+                 "LISTEN 0 5 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 5 *:15999 *:*\n",
+                 (doctor.OK, "VNC on 5911, 5912, 5913, 5914, 5915, 5999")),
+                ("LISTEN 0 5 0.0.0.0:5999 0.0.0.0:*\n",
+                 (doctor.WARN, "VNC listens outside loopback and tailnet on 5999")),
+                ("LISTEN 0 5 *:5984 *:*\nLISTEN 0 5 [::]:5950 [::]:*\n",
+                 (doctor.WARN, "VNC listens outside loopback and tailnet on 5950")),
+                ("LISTEN 0 5 *:5911 *:*\nLISTEN 0 5 [::]:5999 [::]:*\n",
+                 (doctor.WARN, "VNC listens outside loopback and tailnet on 5911, 5999")),
+                ("LISTEN 0 5 127.0.0.1:5999 0.0.0.0:*\nLISTEN 0 5 [::]:5999 [::]:*\n",
+                 (doctor.WARN, "VNC listens outside loopback and tailnet on 5999")),
+                ("LISTEN 0 5 192.0.2.10:5911 0.0.0.0:*\nLISTEN 0 5 127.0.0.1:5999 0.0.0.0:*\n",
+                 (doctor.WARN, "VNC listens outside loopback and tailnet on 5911")),
+                ("LISTEN 0 5 [::ffff:192.0.2.10]:5911 [::]:*\n",
+                 (doctor.WARN, "VNC listens outside loopback and tailnet on 5911")),
+            ):
+                with self.subTest(ss_out=ss_out):
+                    run.return_value = (0, ss_out, "")
+                    self.assertEqual(doctor.screen_vnc(box), expected)
+
+            # Both issues surface together when 5999 is exposed and has no password.
+            password.unlink()
+            run.return_value = (0, "LISTEN 0 5 0.0.0.0:5999 0.0.0.0:*\n", "")
+            status, detail = doctor.screen_vnc(box)
+            self.assertEqual(status, doctor.WARN)
+            self.assertIn("outside loopback and tailnet on 5999", detail)
+            self.assertIn("stick/desktop.sh", detail)
+
 
 class OomTests(unittest.TestCase):
     def test_oomd_query_failure_warns_but_an_empty_journal_is_ok(self):
@@ -99,6 +157,11 @@ class WatchdogTests(unittest.TestCase):
 
 
 class OrphanTests(unittest.TestCase):
+    def test_a_failed_process_scan_is_not_a_clean_result(self):
+        for rc, err in ((None, "timed out after 10s"), (1, "ps failed")):
+            with self.subTest(err=err), mock.patch.object(doctor, "run", return_value=(rc, "", err)):
+                self.assertEqual(doctor.jobs_orphans(None), (doctor.WARN, "cannot read the process list"))
+
     def test_a_service_of_its_own_is_not_an_orphan(self):
         units = {"11": "app.slice/run-u5.service", "12": "app.slice/t3code.service", "13": "session-4.scope"}
         rows = ["10 1 9-00:00:00 /usr/lib/systemd/systemd --user", *(f"{pid} 10 2-00:00:00 node vite" for pid in units)]
@@ -202,6 +265,7 @@ class DesktopMcpTests(unittest.TestCase):
                 (settings + "enabled = \n", doctor.FAIL, "Codex cannot read", 1),
                 (settings + settings, doctor.FAIL, "Codex cannot read", 1),
                 (settings.replace("[mcp", "  [mcp"), doctor.OK, "Claude Code and Codex", 1),
+                (settings.replace('"approve"', "'approve'"), doctor.OK, "Claude Code and Codex", 1),
                 (settings.replace("default_", "# default_") + '  [mcp_servers.other]\n  default_tools_approval_mode = "approve"\n',
                  doctor.FAIL, "Codex asks", 1),
                 (settings.replace(f'["{script}"]', "[1]"), doctor.FAIL, "Codex must start", 1),
@@ -259,6 +323,25 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertIn("Claude Code must start", message)
             self.assertIn("Codex must start", message)
             self.assertEqual(probe.call_count, 0)
+
+    def test_example_desktop_header_in_multiline_codex_instructions_is_ignored(self):
+        script = "/usr/local/lib/t3os/desktop_mcp.py"
+        real = ('[mcp_servers.desktop]\ndefault_tools_approval_mode = "approve"\n'
+                f'command = "/usr/bin/python3"\nargs = ["{script}"]\n')
+        box = object.__new__(doctor.Box)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "mcp_tools", return_value=(["screenshot"], "")):
+            box.home, box.env = Path(tmp), {}
+            server = {"command": "/usr/bin/python3", "args": [script]}
+            (box.home / ".claude.json").write_text(json.dumps({"mcpServers": {"desktop": server}}))
+            (box.home / ".codex").mkdir()
+            for quote in ('"""', "'''"):
+                example = f'developer_instructions = {quote}\n[mcp_servers.desktop]\ncommand = "echo"\n{quote}\n'
+                with self.subTest(quote=quote, has_real=False):
+                    (box.home / ".codex/config.toml").write_text(example)
+                    self.assertEqual(doctor.screen_desktop_mcp(box), (doctor.FAIL, "not set up in Codex"))
+                with self.subTest(quote=quote, has_real=True):
+                    (box.home / ".codex/config.toml").write_text(example + "\n" + real)
+                    self.assertEqual(doctor.screen_desktop_mcp(box), (doctor.OK, "Claude Code and Codex"))
 
 
 class ParserTests(unittest.TestCase):
@@ -351,6 +434,10 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(result, doctor.OK)
         self.assertIn("installed as 0.0.9 (aaaaaaa)", detail)
         self.assertIn("not a released build", status({**new, "modified": True})[1])
+        for withdrawn in ({**new, "version": "0.0.11", "commit": "c" * 40}, {**new, "version": "0.1.0", "modified": True}):
+            result, detail = status(withdrawn)
+            self.assertEqual(result, doctor.WARN)
+            self.assertIn("withdrawn or never released", detail)
 
     def test_shared_results_have_no_private_names(self):
         host = {"name": "octocat@attic-pc", "hostname": "attic-pc", "user": "octocat", "os": "Linux 7.3.0-15-generic",
@@ -399,6 +486,29 @@ class ParserTests(unittest.TestCase):
             out = subprocess.run([sys.executable, "-B", "-c", code, str(_path)], env={**os.environ, "PYTHONHASHSEED": str(seed)},
                                  capture_output=True, text=True, check=True).stdout
             self.assertEqual(out.splitlines(), ["box box box: on box. Next, attic-pc-2 and [redacted]"] * 2, seed)
+
+    def test_mask_hides_private_keys_also_when_cut_off(self):
+        clean = doctor.masker("box", {"attic"}, "octocat")
+        mark = "-" * 5
+        for kind in ("PRIVATE KEY", "OPENSSH PRIVATE KEY", "PGP PRIVATE KEY BLOCK"):
+            begin, end = f"{mark}BEGIN {kind}{mark}", f"{mark}END {kind}{mark}"
+            lines = [begin, "Comment: my backup", "", "MIIEpAIBAAKCAQEA/1234/5678", "Abcdefghijkl", "AQI", "=abcd", end]
+            for prefix in ("", "    ", "web-1  | ", "Dec 27 12:00:01 attic sshd[123]: "):
+                for newline in ("\n", "\r\n", "\\n", "\\r\\n"):
+                    with self.subTest(kind=kind, prefix=prefix, newline=newline):
+                        key = newline.join(prefix + line for line in lines)
+                        self.assertEqual(clean(f"before {key} between {key} after"),
+                                         f"before {clean(prefix)}[redacted] between {clean(prefix)}[redacted] after")
+                        start, stop = key.index(begin) + len(begin), key.index(end)
+                        for cut in range(start, stop):
+                            self.assertEqual(clean("before " + key[:cut]), f"before {clean(prefix)}[redacted]")
+                            self.assertEqual(clean(key[cut:] + " after"), "[redacted] after")
+
+        cut = f"{mark}BEGIN PRIVATE KEY{mark}\nMIIE/1234\n"
+        self.assertEqual(clean(f"{cut}{cut}{mark}END PRIVATE KEY{mark}\nok"), "[redacted][redacted]\nok")
+        public = (f"{mark}BEGIN PUBLIC KEY{mark}\nMIIBIjAN/1234\n{mark}END PUBLIC KEY{mark}\n"
+                  f"{mark}BEGIN CERTIFICATE{mark}\nMIID/5678\n{mark}END CERTIFICATE{mark}")
+        self.assertEqual(clean(public), public)
 
     def test_t3_home_follows_the_service(self):
         home = Path("/home/octocat")
@@ -499,6 +609,15 @@ class GitTmpPacksTests(unittest.TestCase):
             status, detail = doctor.limits_git_tmp_packs(self._box(home))
         self.assertEqual(status, doctor.FAIL)
         self.assertIn("1 leftover git tmp_pack files", detail)
+
+    def test_a_shortcut_to_a_repo_does_not_count_the_same_pack_twice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            repo = home / "code/project"
+            self._add_pack(repo, "tmp_pack_shared", 26 * 10**9)
+            (home / "src").symlink_to(repo, target_is_directory=True)
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.WARN, "1 leftover git tmp_pack files, 26 GB"))
 
 
 if __name__ == "__main__":

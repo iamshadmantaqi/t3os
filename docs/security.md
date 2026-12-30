@@ -63,10 +63,13 @@ The stick, the ISO file and the folder `stick/.cache` hold:
 - a separate private SSH host key created by t3os so your computer recognizes the PC (not
   your own SSH key; your private keys stay on your computer)
 - your Wi-Fi password and your Tailscale key, if you gave them
+- a hash of the password for the PC's own keyboard, if you set `T3OS_PASSWORD_HASH`. It is
+  not the password, but whoever has it can try to guess the password.
 
 Keep them private. Do not upload the ISO. When you no longer need the stick, write
 over it. The same secrets are on the computer that made the stick, in
-`~/.config/t3os/secrets` and `~/t3os/stick/.cache`.
+`~/.config/t3os/secrets` and `~/t3os/stick/.cache`. If you set the hash in `build.env`, it
+is there too.
 
 **A reusable Tailscale key on a lost stick opens your tailnet.** Whoever finds it can
 add a machine, until the key expires or you revoke it. Use a key that works once. If
@@ -76,7 +79,8 @@ its own copy after it has joined.
 All PCs that you set up from one computer have the same SSH host key. This is how
 `stick/find.sh` knows them. It also means that a person with one of the PCs, or
 with the stick, can pretend to be another one. For separate keys, use another
-`T3OS_HOME` folder for each PC.
+`T3OS_HOME` folder for each PC. Export it for every `stick/` script, do not set it only in
+`build.env` ([Settings](../stick/README.md#settings)).
 
 ## What the PC stores
 
@@ -112,13 +116,21 @@ is never copied. The plan lists what leaves this computer before you say "go", a
 - **Reports, only with your yes.** When an agent has a problem with t3os, it can write a
   report with `t3os feedback`. The agent must show you the whole text and wait for your yes. The
   rule is an instruction to the agent, not a lock: agents have `sudo` here. A report
-  has the agent's description, which can include log lines, the t3os version, the model
-  of the PC, the kernel, and the names of failed checks. It has no name, address or ID
-  of you or the PC, and the command masks what looks like one. It goes to
-  `ingest.t3.codes` too. Copies stay in `~/.local/state/t3os/feedback`.
+  has the agent's description, which can include log lines, the kind of problem, and the
+  part of t3os that it is about. It has the t3os version now and at the install, each with
+  its commit and whether it had local changes, and the number of updates. It also has the
+  model of the PC, the kernel, the names of failed checks, and a time and a random ID for
+  the report. It has no name, address or ID of you or the PC, and the command masks what
+  looks like one. It goes to `ingest.t3.codes` too. Copies stay in
+  `~/.local/state/t3os/feedback`.
 - **The newest release.** Once a day, when an agent session starts, the PC asks GitHub
   which release is the newest. GitHub sees the IP address of your network, as with any
   download. The command also asks when someone runs `t3os info`, `guide` or `update`.
+- **The doctor's requests.** When someone runs `t3os doctor`, or `bin/t3os-doctor` from
+  another computer, the PC asks GitHub for the newest release. To check its clock, it also
+  asks `www.google.com` for the time, or `www.cloudflare.com` if that does not work. These
+  servers see the IP address of your network too. A new `t3os feedback` draft also runs the
+  doctor, so these requests happen before your yes. They contain nothing from the report.
 
 T3 Code, Claude Code, Codex and Chrome have their own rules.
 
@@ -134,6 +146,8 @@ T3 Code, Claude Code, Codex and Chrome have their own rules.
    that was on the PC.
 5. Remove the PC in T3 Code under **Settings → Environments**.
 6. Change your Wi-Fi password if the stick had it.
+7. If you set `T3OS_PASSWORD_HASH`, change that password everywhere you use it. On a PC that
+   you still have, run `ssh -t t3os 'sudo passwd $USER'`.
 
 ## What t3os changes in Ubuntu
 

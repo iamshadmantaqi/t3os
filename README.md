@@ -209,7 +209,8 @@ virtual machine on 2026-12-20. Where no real hardware was tested, the text says 
   An automatic update can bring a kernel before its modules. Run this again, and if
   `modinfo nvidia` still fails, try later. Until then,
   [use Linux 7.0](#use-linux-70-instead-of-73).
-- **Open:** nobody has tested this with a real card, or with Secure Boot on.
+- **Open:** `580` works on a GTX 1060 with Linux 7.3 and Secure Boot on. Nobody has tested
+  `620-open` with a real card, or either driver with Linux 7.0.
 
 ### Some Broadcom Wi-Fi cards have no driver
 

@@ -30,15 +30,16 @@
 #                                 ~/.config/t3os). Every box from this machine
 #                                 gets that one key, so `find.sh` can tell a
 #                                 t3os box from other hosts and a reinstall
-#                                 never changes it.
+#                                 never changes it. Export it: the other scripts
+#                                 use it too, and do not read T3OS_CONFIG.
 #   T3OS_LAYER                    The package layer (layer.sh): the packages of t3os,
 #                                 already installed, so first boot downloads much less. A
 #                                 release downloads its own. A file name uses that file instead,
 #                                 and `none` builds without one.
 #
 # Output: stick/.cache/t3os-<version>-<commit>.iso. It holds the Wi-Fi password,
-# the Tailscale key, and the SSH host key, so keep the stick private. .cache/ stays
-# out of git.
+# the Tailscale key, the console password hash, and the SSH host key, so keep the stick
+# private. .cache/ stays out of git.
 # EXTRA_CMDLINE adds kernel flags, for example console=ttyS0 for a VM test.
 # Needs xorriso, curl, ssh-keygen, and python3. Works on macOS and Linux.
 set -euo pipefail
@@ -155,6 +156,7 @@ allowed = {
     "WIFI_SSID", "WIFI_PASS_FILE", "WIFI_PASS", "TS_AUTHKEY_FILE", "TS_AUTHKEY",
     "TS_TAGS", "T3OS_HOME", "EXTRA_CMDLINE", "T3OS_INSTALL_PING", "DO_NOT_TRACK", "T3OS_LAYER",
 }
+sys.stdout.reconfigure(encoding="utf-8")
 with open(sys.argv[1]) as f:
     for line_no, line in enumerate(f, 1):
         try:
@@ -201,6 +203,11 @@ case $user in root | admin | backup | games | news | mail | man | list | staff |
   audio | video | voice | input | proxy | ftp | ssh | sudo | adm | kvm | maas | render | scanner | fuse | bind | nobody)
   fail "Ubuntu reserves the user name '$user'; set T3OS_USER to another name" ;;
 esac
+# useradd refuses these, and the installer runs useradd after it has erased the disk.
+# In the C locale, because useradd accepts U+0080 to U+009F.
+if (LC_ALL=C; [[ ${T3OS_NAME:-} == *[:[:cntrl:]]* ]]); then
+  fail "T3OS_NAME '$T3OS_NAME' cannot have a colon or a control character, such as a tab or line break"
+fi
 prefix=${T3OS_HOSTNAME_PREFIX:-t3os}
 for n in "$prefix" "${T3OS_HOSTNAME:-ok}"; do
   [[ $n =~ ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ ]] || fail "'$n' is not a valid host name: use a-z, 0-9 and -"

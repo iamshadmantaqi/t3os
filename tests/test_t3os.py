@@ -1,12 +1,14 @@
 """Tests for the `t3os` command. A local server stands in for GitHub and for the feedback intake."""
 
 import contextlib
+import errno
 import http.server
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import shutil
 import socket
 import sys
 import tarfile
@@ -188,6 +190,40 @@ class ReleaseTests(CommandTests):
         self.assertIn("does not match its VERSION", out)
         self.assertIn("advice from 0.0.1", out)
         self.assertEqual(list((self.tmp / "cache").glob("*.gz")), [])
+
+    def test_a_cache_that_cannot_be_written_does_not_stop_the_guide(self):
+        self.publish(NEW)
+        full = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        for problem, patch in (("No space left on device", mock.patch.object(Path, "write_bytes", side_effect=full)),
+                               ("Not a directory", mock.patch.object(t3os, "CACHE", Path("/dev/null/x")))):
+            for command in (("guide", "catches"), ("update",)):
+                with self.subTest(problem=problem, command=command), patch:
+                    code, out = self.run_command(*command)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn(f"The file of release 0.0.2 could not be saved: {problem}.", out)
+                    self.assertIn("rom t3os 0.0.1 (aaaaaaa)", out)
+
+    def test_a_failed_download_is_not_a_failed_save(self):
+        self.publish(NEW)
+        del self.server.files["/releases/download/v0.0.2/t3os.tar.gz"]
+        with mock.patch.object(t3os, "CACHE", Path("/dev/null/x")):
+            code, out = self.run_command("guide", "catches")
+        self.assertEqual(code, 0, out)
+        self.assertIn("The file of release 0.0.2 did not download. From t3os 0.0.1 (aaaaaaa).", out)
+
+    def test_a_withdrawn_release_in_a_cache_that_cannot_be_written_is_not_used(self):
+        denied = PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        for cached, expected in ((NEXT, OLD), (NEW._replace(commit="d" * 40), OLD), (NEW, NEW)):
+            with self.subTest(cached=cached):
+                shutil.rmtree(self.tmp / "cache", ignore_errors=True)
+                self.publish(cached)
+                self.run_command("guide")
+                self.publish(NEXT if cached == NEW else NEW)
+                with mock.patch.object(Path, "write_bytes", side_effect=denied), \
+                        mock.patch.object(Path, "unlink", side_effect=denied):
+                    out = self.run_command("guide", "catches")[1]
+                self.assertIn("could not be saved: Permission denied.", out)
+                self.assertIn(f"From t3os {expected}.", out)
 
     def test_a_new_release_can_add_a_topic(self):
         self.publish(NEW, **{"docs/guide.txt": "# note\nfans  docs/fans.md  Loud fans\n", "docs/fans.md": "clean them"})
@@ -384,6 +420,16 @@ class UpdateTests(CommandTests):
         self.assertNotIn("UNFINISHED", out)
         self.assertEqual(t3os.history()[1], 1, "the broken line stays, and nothing else broke")
         self.assertEqual(self.run_command("update", "start")[0], 1, "nothing newer")
+
+    def test_a_cache_that_cannot_be_written_does_not_hide_the_record(self):
+        self.publish(NEW)
+        self.assertEqual(self.run_command("update", "start")[0], 0)
+        with mock.patch.object(t3os, "CACHE", Path("/dev/null/x")):  # fails for root too
+            code, out = self.run_command("update", "done", stdin='{"applied": []}')
+        self.assertEqual(code, 0, out)
+        self.assertIn("Only the notice cache could not be written", out)
+        self.assertIn("Recorded: updated.", out)
+        self.assertEqual(self.lines()[-1]["kind"], "updated")
 
     def test_info_keeps_pending_items_after_later_history_entries(self):
         self.publish(NEW)

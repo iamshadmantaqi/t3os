@@ -59,5 +59,11 @@ if [[ ${SIGN:-} == 1 ]]; then
 fi
 
 echo "== $name: GitHub checks"
-r 'echo "gh: $(gh api user --jq .login)"; ssh -T git@github.com </dev/null 2>&1 | grep -o "successfully authenticated"
+# GitHub exits 1 even when it accepts the key.
+r 'echo "gh: $(gh api user --jq .login)"
+   reply=$(ssh -T git@github.com </dev/null 2>&1) || :
+   echo "$reply" | grep -ow "successfully authenticated" || {
+     echo "github: SSH check failed: $reply" >&2
+     exit 1
+   }
    echo "signing: $(git config --global gpg.format) key, commits $(git config --global commit.gpgsign)"'

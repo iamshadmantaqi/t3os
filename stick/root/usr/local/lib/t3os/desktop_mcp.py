@@ -52,7 +52,7 @@ people can use it too."""
 space: dict = {}  # n, display, port once this session has a screen
 lock = threading.Lock()  # tools can run in parallel; they share one space
 mouse_lock = threading.Lock()  # a click during a drag would release the button
-type_lock = threading.Lock()  # two texts at once would take each other's spare keys
+type_lock = threading.Lock()  # two texts at once would take each other's spare keys, and Ctrl would change a text
 notices: list[str] = []  # told to the agent once, in the next tool result
 session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
 
@@ -84,10 +84,9 @@ def daemon(msg: dict, retry: bool = True) -> dict:
             conn.close()
             raise RuntimeError(f"the screen service does not answer ({error}). After a start of the PC it "
                                "can need 40 seconds. Wait, then try again.") from None
-        space["conn"], space["io"] = conn, conn.makefile("rw")
+        space["conn"], space["io"] = conn, conn.makefile()
     try:
-        space["io"].write(json.dumps(msg) + "\n")
-        space["io"].flush()
+        space["conn"].sendall((json.dumps(msg) + "\n").encode())
         line = space["io"].readline()
         if not line:
             raise ConnectionError("the t3os-space daemon closed the connection")
@@ -158,12 +157,13 @@ def display() -> str:
             # The daemon restarted, or the screen's X server died. Dropping the
             # connection deletes what is left of it; make a new one.
             drop()
+            session["lost_screen"] = True
         if "display" not in space:
             with open(f"/proc/{os.getppid()}/comm") as f:
                 agent = f.read().strip()
             space.update(daemon({"op": "create", "key": session["key"],
                                  "label": f"{agent.capitalize()} · {os.path.basename(folder()) or '/'}"}))
-            if old:
+            if session.pop("lost_screen", False):
                 notices.append(f"Your old screen is gone. You now have a new empty screen, "
                                f"DISPLAY={space['display']}. Start your apps again on "
                                f"DISPLAY={space['display']}.")
@@ -203,7 +203,7 @@ def spawn(args: list[str]) -> str:
     the space's slice as a systemd unit; returns the unit name, or "" when the
     screen is shared."""
     if SHARED_DISPLAY:
-        subprocess.Popen(args, env={**os.environ, "DISPLAY": SHARED_DISPLAY}, start_new_session=True,
+        subprocess.Popen(args, env={**os.environ, "DISPLAY": SHARED_DISPLAY}, cwd=folder(), start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return ""
     display()
@@ -246,7 +246,8 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
             continue
         place = re.findall(r"^  (?:Absolute upper-left [XY]|Width|Height): +(-?\d+)$", geo.stdout, re.M)
         if len(place) >= 4:
-            rows.append(f"{wid} {' '.join(place[-4:])} {name.stdout.strip()}")
+            title = " ".join(name.stdout.strip().splitlines())  # one row per window
+            rows.append(f"{wid} {' '.join(place[-4:])} {title}")
     return rows
 
 
@@ -367,6 +368,9 @@ def move(x: int, y: int) -> str:
 @tool
 def drag(x1: int, y1: int, x2: int, y2: int) -> str:
     """Drag with the left button from (x1, y1) to (x2, y2)."""
+    # xdotool takes a negative x for an option. A failure after mousedown leaves the button down.
+    if x1 < 0 or x2 < 0:
+        raise ValueError("drag needs non-negative x coordinates")
     # Openbox starts the drag on the first motion. Give it a second one to move the window.
     # A drop on a page in Chrome needs three motions over the target. abs() keeps them on screen.
     end = [arg for x in (abs(x2 - 2), abs(x2 - 1), x2) for arg in ("mousemove", str(x), str(y2), "sleep", "0.02")]
@@ -444,7 +448,8 @@ def without_alt(keys: str) -> str:
 def key(keys: str) -> str:
     """Press keys. Use xdotool syntax. Examples: "Return", "ctrl+l", "alt+Tab".
     For keys in order, use "ctrl+a BackSpace"."""
-    run("xdotool", "key", "--", *without_alt(keys).split())
+    with type_lock:
+        run("xdotool", "key", "--", *without_alt(keys).split())
     return told()
 
 
