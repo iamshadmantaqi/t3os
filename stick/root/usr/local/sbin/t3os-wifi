@@ -26,4 +26,6 @@ candidate="$tmp/etc/netplan/${file##*/}"
 printf '%s\n' "$new" >"$candidate"
 netplan generate --root-dir "$tmp"
 mv "$candidate" "$file"
+# Let systemd-networkd read Netplan's 0640 .network files. The Wi-Fi file is already 0600.
+umask 022
 netplan apply

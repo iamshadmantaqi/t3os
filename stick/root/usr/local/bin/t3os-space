@@ -18,7 +18,8 @@ the file is by-key/<key>.<N>, which agent-shell.sh does not read.
 
   t3os-space daemon      run the daemon (the user service does this)
   t3os-space list        live spaces: N, display, VNC port, label
-  t3os-space view N      show space N full screen, view only (F8 to take over)
+  t3os-space view N      show space N full screen, view only. To take over: F8, Options,
+                         Input, turn off "View only", OK
   t3os-space menu        openbox pipe menu: live spaces, Chrome, a terminal
   t3os-space hold        create a space and keep it until Ctrl+C (testing)
 """
@@ -531,7 +532,7 @@ def main() -> None:
                     f"<command>{command}</command></action></item>")
         try:
             screens = [item(f"{n}  {label}", f"t3os-space view {n}") for n, label in live().items()]
-        except OSError:  # the daemon is not running. The rest of the menu still works.
+        except (OSError, SystemExit):  # the daemon is not running. The rest of the menu still works.
             screens = []
         print("<openbox_pipe_menu>", '<separator label="Agent screens"/>',
               *(screens or ['<item label="None right now"/>']), "<separator/>",

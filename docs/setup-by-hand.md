@@ -202,8 +202,12 @@ Choose one:
 
 ```sh
 bin/t3os-doctor t3os
-ssh t3os 'claude -p "Reply with only: ok"'
 ```
+
+Run the check for each agent you signed in to in step 6.
+
+- For Claude Code, run `ssh t3os 'claude -p "Reply with only: ok" </dev/null'`.
+- For Codex, run `ssh t3os 'codex exec --skip-git-repo-check "Reply with only: ok" </dev/null'`.
 
 [Known catches](../README.md#the-doctor-prints-warnings-on-a-healthy-pc) explains the
 warnings that are normal.

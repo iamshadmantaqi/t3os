@@ -1,6 +1,6 @@
 # This box runs t3os
 
-- Ubuntu 26.04. `sudo` needs no password.
+- Ubuntu 26.04. `sudo` needs no password. To check that, run `sudo -n true`. `sudo -n -v` can fail although `sudo` works.
 - If a tool is missing, install it: `sudo apt-get install -y <package>`. Do not work around a missing tool.
 - Shells start headless. For headless tests, you do not need a screen. Use `env -u DISPLAY <command>` if a display was inherited.
 - To open, test or screenshot a web page, use headless Chrome (in Playwright, `channel: "chrome"`), not the desktop tools. Use your screen for a login, or if your user wants to watch.

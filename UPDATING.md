@@ -17,7 +17,11 @@ release (NEW), and the commands that put both in a Git checkout.
   user if another agent still works on it. If not, continue it: a file that already
   matches NEW is done. Trust the order of the history, not its times.
 - **Check the checkout.** The commit of the release tag must be NEW. If it is not, stop
-  and tell the user.
+  and tell the user. If it is, run `git checkout --no-overwrite-ignore --detach <NEW>` in the
+  checkout. Until then, its files are those of the last update, or of `main` in a new clone.
+  If the command fails, stop and tell the user. After it, `git rev-parse HEAD` must print NEW,
+  and `git status --porcelain` must print nothing. If it prints a file, somebody changed the
+  checkout: stop and tell the user.
 - **Read.** In `CHANGELOG.md`, read each release after the one on this PC, oldest first.
   Then read `git diff OLD NEW -- stick bin`.
 

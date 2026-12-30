@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -130,6 +131,31 @@ class DesktopMcpTests(unittest.TestCase):
             server.type_text("\u00e9")
         self.assertEqual([c[0] for c in calls], ["xdotool"])
 
+    def test_a_key_waits_until_a_text_is_typed(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        typing, finish, sent = threading.Event(), threading.Event(), []
+
+        def run(*args, timeout=30):
+            if args[1] == "type":
+                typing.set()
+                self.assertTrue(finish.wait(10))
+            sent.append(args[1])
+            return b""
+
+        with mock.patch.object(server, "run", run):
+            threads = [threading.Thread(target=tool, args=(text,), daemon=True)
+                       for tool, text in ((server.type_text, "text"), (server.key, "ctrl+w"))]
+            threads[0].start()
+            self.assertTrue(typing.wait(10))
+            threads[1].start()
+            threads[1].join(0.2)
+            self.assertEqual(sent, [])
+            finish.set()
+            for thread in threads:
+                thread.join(10)
+        self.assertEqual(sent, ["type", "key"])
+
     def test_a_line_break_types_a_return_key(self):
         server = load_server()
         typed = []
@@ -152,6 +178,14 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertIn("Your old screen is gone.", str(error.exception))
             run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
             self.assertEqual(server.key("ctrl+a"), "ok")
+
+    def test_drag_rejects_a_negative_x_before_it_presses_the_button(self):
+        server = load_server()
+        with mock.patch.object(server, "run") as run:
+            for start, end in [(400, -10), (400, -430), (-1, 400)]:
+                with self.assertRaisesRegex(ValueError, "non-negative x"):
+                    server.drag(start, 250, end, 250)
+            run.assert_not_called()
 
     def test_drag_ends_with_three_motions_over_the_target(self):
         server = load_server()
@@ -188,6 +222,21 @@ class DesktopMcpTests(unittest.TestCase):
 
         with mock.patch.object(subprocess, "run", run):
             self.assertEqual(server.windows(), "0x40000c 2 -4 604 289 notes")
+
+    def test_a_new_screen_is_told_also_when_the_service_was_still_starting(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        screen = {"n": 1, "display": ":101"}
+        replies = [screen, RuntimeError("the screen service does not answer"), screen]
+        with mock.patch.multiple(server, daemon=mock.Mock(side_effect=replies), owned=lambda: False), \
+                mock.patch.object(server, "open", mock.mock_open(read_data="claude\n"), create=True):
+            server.display()
+            self.assertEqual(server.told(), "ok")
+            with self.assertRaisesRegex(RuntimeError, "does not answer"):
+                server.display()
+            server.display()
+            self.assertIn("You now have a new empty screen, DISPLAY=:101", server.told())
+            self.assertEqual(server.told(), "ok")
 
     @unittest.skipUnless(sys.platform == "linux", "needs /proc")
     def test_screenshot_fails_when_its_screen_is_replaced_during_it(self):
@@ -230,6 +279,22 @@ class DesktopMcpTests(unittest.TestCase):
                 mock.patch.object(subprocess, "run", run):
             self.assertEqual(server.windows(), "0x1 1 2 30 40 M\ufffdller\n0x2 1 2 30 40 café")
 
+    def test_a_title_with_a_line_break_stays_in_one_row(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        titles = {"0x1": "Meeting\nnotes\n", "0x2": "Editor\n"}
+
+        def run(args, **_):
+            if args[1] == "getwindowname":
+                out = titles[args[2]]
+            else:
+                out = "  Absolute upper-left X:  1\n  Absolute upper-left Y:  2\n  Width: 30\n  Height: 40\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+
+        with mock.patch.object(server, "xprop", side_effect=["window id # 0x1, 0x2", "", ""]), \
+                mock.patch.object(subprocess, "run", run):
+            self.assertEqual(server.windows(), "0x1 1 2 30 40 Meeting notes\n0x2 1 2 30 40 Editor")
+
     def test_the_socket_file_of_a_killed_x_server_is_not_a_screen(self):
         server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
@@ -240,6 +305,34 @@ class DesktopMcpTests(unittest.TestCase):
                 self.assertTrue(server.answers(str(path)))
             self.assertTrue(path.exists())
             self.assertFalse(server.answers(str(path)))
+
+    def test_a_session_without_a_screen_gets_one_after_the_service_restarts(self):
+        server = load_server()
+
+        def serve_one_request(reply: dict) -> threading.Thread:
+            listener = socket.socket(socket.AF_UNIX)
+            listener.bind(f"{server.SPACES}/ctl.sock")
+            listener.listen()
+
+            def answer():
+                with listener, listener.accept()[0] as conn, conn.makefile() as requests:
+                    requests.readline()
+                    conn.sendall(json.dumps(reply).encode() + b"\n")
+
+            service = threading.Thread(target=answer, daemon=True)
+            service.start()
+            return service
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server.SPACES = tmp
+            service = serve_one_request({"error": "all 40 spaces are in use"})
+            with self.assertRaisesRegex(RuntimeError, "all 40 spaces are in use"):
+                server.daemon({"op": "create"})
+            service.join(10)
+            os.remove(f"{tmp}/ctl.sock")
+            serve_one_request({"n": 1, "display": ":101"})
+            self.assertEqual(server.daemon({"op": "create"}), {"n": 1, "display": ":101"})
+            server.drop()
 
     @unittest.skipUnless(sys.platform == "linux", "needs /proc")
     def test_apps_still_open_after_the_session_folder_is_removed(self):
@@ -258,6 +351,22 @@ class DesktopMcpTests(unittest.TestCase):
                 work.mkdir()  # the branch with this folder is back
                 server.launch("xterm")
                 self.assertEqual(daemon.call_args.args[0]["cwd"], str(work))
+
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_shared_screen_launch_runs_in_the_project_folder_after_it_is_recreated(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":99"
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve() / "project"
+            project.mkdir()
+            os.chdir(project)
+            project.rmdir()
+            project.mkdir()
+            with mock.patch.object(subprocess, "Popen") as start:
+                server.launch("pnpm dev:desktop")
+            cwd = Path(start.call_args.kwargs["cwd"])
+            self.assertTrue(cwd.samefile(project))
 
     def test_function_keys_are_sent_by_keycode_because_xdotool_adds_alt_to_their_names(self):
         server = load_server()

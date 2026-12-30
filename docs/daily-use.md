@@ -46,9 +46,9 @@ the setup.
 - Click **t3os** in the bar at the bottom, or press Super+A, and choose a screen. It
   opens for watching only.
 - To use the mouse and keyboard there, press F8 (on a Mac, fn+F8), choose **Options**,
-  then **Input**, and turn off **View only**. To go back, press F8 and choose
-  **Disconnect**. If F8 opens the menu of your own viewer, such as TigerVNC, choose
-  **Send F8** in it first.
+  then **Input**, turn off **View only**, and choose **OK**. To go back, press F8 and
+  choose **Disconnect**. If F8 opens the menu of your own viewer, such as TigerVNC,
+  choose **Send F8** in it first.
 - You can also open a screen directly: `vnc://t3os:5911` is screen 1,
   `vnc://t3os:5912` is screen 2.
 - For your own picture on all screens, save it on the PC as
