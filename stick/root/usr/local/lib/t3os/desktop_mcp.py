@@ -52,10 +52,11 @@ people can use it too."""
 
 space: dict = {}  # n, display, port once this session has a screen
 lock = threading.Lock()  # tools can run in parallel; they share one space
-mouse_lock = threading.Lock()  # a click during a drag would release the button
-type_lock = threading.Lock()  # two texts at once would take each other's spare keys, and Ctrl would change a text
+input_lock = threading.Lock()  # a click during typing can send half the text to another field
 notices: list[str] = []  # told to the agent once, in the next tool result
 session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
+calling = threading.local()  # .id: the tool call that this thread runs
+cancelled: set = set()  # ids of tool calls that the person stopped, for example with Escape
 
 
 class Image:
@@ -285,14 +286,26 @@ def check_screen(d: str, kind: str) -> None:
         raise RuntimeError(f"Cannot connect to {kind} screen {d}.")
 
 
-def shared_on_tailnet(port: int) -> bool:
-    # The daemon retries failed forwards when other screens open or close.
-    try:
-        status = subprocess.check_output(["tailscale", "serve", "status", "--json"],
-                                         stderr=subprocess.DEVNULL, timeout=2)
-        return json.loads(status)["TCP"][str(port)]["TCPForward"] == f"localhost:{port}"
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return False
+def tailnet_host(port: int) -> str:
+    deadline = time.monotonic() + 1  # the daemon can still be busy with a new screen
+    while True:
+        try:
+            status = subprocess.check_output(["tailscale", "serve", "status", "--json"],
+                                             stderr=subprocess.DEVNULL, timeout=deadline - time.monotonic())
+            forward = ((json.loads(status) or {}).get("TCP") or {}).get(str(port))
+            if forward == {"TCPForward": f"localhost:{port}"}:
+                # Tailscale can give the PC a different name, for example after a reinstall.
+                info = subprocess.check_output(["tailscale", "status", "--json", "--peers=false"],
+                                               stderr=subprocess.DEVNULL, timeout=deadline - time.monotonic())
+                node = json.loads(info)
+                if node.get("BackendState") != "Running":
+                    return ""  # tailscale down keeps the forward and the name
+                return node.get("Self", {}).get("DNSName", "").partition(".")[0]
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+            return ""
+        if forward or time.monotonic() + 0.1 > deadline:
+            return ""
+        time.sleep(0.1)
 
 
 @tool
@@ -304,12 +317,13 @@ def screen_info() -> str:
         check_screen(SHARED_DISPLAY, "shared")
         return f"Shared screen DISPLAY={SHARED_DISPLAY}."
     s = current()
-    d, host, port = s["display"], os.uname().nodename, s["port"]
+    d, port = s["display"], s["port"]
     check_screen(d, "private")
     shell = f'Run `echo "$DISPLAY"` in the next shell. If it differs, prefix GUI commands with DISPLAY={d}.'
-    if shared_on_tailnet(port):
+    if host := tailnet_host(port):
         watch = f"To watch: vnc://{host}:{port} on the tailnet (without one, SSH tunnel to port {port})"
     else:
+        host = os.uname().nodename
         watch = ("Could not confirm Tailscale sharing. To watch, use an SSH tunnel "
                  f"(`ssh -o ExitOnForwardFailure=yes -L {port}:localhost:{port} {host}`, then `vnc://localhost:{port}`)")
     return told(f"Private screen: space {s['n']}, DISPLAY={d}. {shell} {watch}, or t3os on the "
@@ -341,9 +355,18 @@ def screenshot():
     return [image, note] if note else image
 
 
-def mouse(x: int, y: int, *args: str) -> str:
-    with mouse_lock:
+def mouse(x: int, y: int, *args: str, wait_for: str = "") -> str:
+    with input_lock:
         run("xdotool", "mousemove", str(x), str(y), *args)
+        if wait_for:
+            # Openbox can hold a button event back while the app already gets keys.
+            # Xlib exits if the screen goes away, so it runs in a process of its own.
+            try:
+                run(sys.executable, "-IS", os.path.join(os.path.dirname(__file__), "wait_button.py"),
+                    wait_for, timeout=15)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("The mouse action did not arrive within 15 seconds. "
+                                   "Check the focus before you type.") from None
     return told()
 
 
@@ -351,15 +374,8 @@ def mouse(x: int, y: int, *args: str) -> str:
 def click(x: int, y: int, button: str = "left", count: int = 1) -> str:
     """Move the mouse to (x, y) and click. button: left, middle, or right.
     count: 2 gives a double click."""
-    reply = mouse(x, y, "click", "--repeat", str(count), BUTTONS[button])
-    # Openbox can hold the click back while the app already gets keys. Xlib exits if the
-    # screen goes away, so it runs in a process of its own.
-    try:
-        run(sys.executable, "-IS", os.path.join(os.path.dirname(__file__), "wait_button.py"),
-            BUTTONS[button], timeout=15)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("The click did not arrive within 15 seconds. Check the focus before you type.") from None
-    return told(reply)  # the check makes a new screen if this one died
+    number = BUTTONS[button]
+    return mouse(x, y, "click", "--repeat", str(count), number, wait_for=number)
 
 
 @tool
@@ -379,12 +395,19 @@ def drag(x1: int, y1: int, x2: int, y2: int) -> str:
     end = [arg for x in (abs(x2 - 2), abs(x2 - 1), x2) for arg in ("mousemove", str(x), str(y2), "sleep", "0.02")]
     return mouse(x1, y1, "mousedown", "1", "sleep", "0.02",
                  "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2), "sleep", "0.02",
-                 *end, "mouseup", "1")
+                 *end, "mouseup", "1", wait_for="1")
 
 
 def type_keys(text: str) -> None:
-    # It types about 140 characters per second. Leave room for a busy box.
-    run("xdotool", "type", "--delay", "12", "--", text, timeout=30 + len(text) / 30)
+    # In parts, because xdotool types all that it got, also after the person stopped the agent.
+    # Each Return key is a part of its own, so a stop in the middle of a line does not run it.
+    while text:
+        if getattr(calling, "id", None) in cancelled:
+            raise RuntimeError("Stopped. Only a part of the text was typed.")
+        # It types about 140 characters per second. Leave room for a busy box.
+        end = 1 if text[0] == "\r" else len(text[:100].split("\r")[0])
+        run("xdotool", "type", "--delay", "12", "--", text[:end], timeout=33)
+        text = text[end:]
 
 
 def set_keys(codes: list[str], names: list[str]) -> None:
@@ -414,8 +437,10 @@ def type_with_spare_keys(text: str) -> None:
             used = max(used, min(len(extra), len(spare)))
             set_keys(spare, [f"U{ord(c):04X} NoSymbol NoSymbol NoSymbol {TYPING_MARK}" for c in extra[:len(spare)]])
             time.sleep(KEYS_WAIT)
-            type_keys(text[:end])
-            time.sleep(KEYS_WAIT)
+            try:
+                type_keys(text[:end])
+            finally:
+                time.sleep(KEYS_WAIT)  # also after a stop, because the app still reads the last keys
             text = text[end:]
     finally:
         set_keys(spare, [""] * used)  # Openbox is busy for a while after each key, also an unused one
@@ -427,7 +452,7 @@ def type_text(text: str) -> str:
     so it can send a form."""
     # xdotool types "\n" as Linefeed, which GTK ignores, and "\r" as Return.
     text = text.replace("\r\n", "\n").replace("\n", "\r")
-    with type_lock:
+    with input_lock:
         # Only a private screen has one owner of its spare keys.
         if text.isascii() or SHARED_DISPLAY:
             type_keys(text)
@@ -456,7 +481,7 @@ def without_alt(keys: str) -> str:
 def key(keys: str) -> str:
     """Press keys. Use xdotool syntax. Examples: "Return", "ctrl+l", "alt+Tab".
     For keys in order, use "ctrl+a BackSpace"."""
-    with type_lock:
+    with input_lock:
         run("xdotool", "key", "--", *without_alt(keys).split())
     return told()
 
@@ -525,6 +550,7 @@ def content(result) -> list[dict]:
 def call(rid, params: dict) -> None:
     """Runs one tool call and sends its result. Tool errors go back to the
     agent as an error result, not a protocol error."""
+    calling.id = rid
     key = (params.get("_meta") or {}).get("threadId")
     if key and not session["key"]:
         session["key"] = re.sub(r"[^A-Za-z0-9-]", "", str(key))[:64]
@@ -545,6 +571,8 @@ def serve() -> None:
         except ValueError:
             continue
         rid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+        if method == "notifications/cancelled":
+            cancelled.add(params.get("requestId"))
         if rid is None or method is None:
             continue  # a notification, or a reply to us
         if method == "tools/call":

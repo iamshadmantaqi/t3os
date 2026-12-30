@@ -4,12 +4,14 @@ Run: python3 -m unittest discover tests"""
 import importlib.util
 import json
 import os
+import queue
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 from unittest import mock
 
@@ -54,7 +56,7 @@ class DesktopMcpTests(unittest.TestCase):
         server = load_server()
         server.SHARED_DISPLAY = None
         server.current = lambda: {"n": 7, "display": ":107", "port": 5917}
-        with mock.patch.object(server, "check_screen"), mock.patch.object(server, "shared_on_tailnet"):
+        with mock.patch.object(server, "check_screen"), mock.patch.object(server, "tailnet_host"):
             self.assertIn(" ~/Downloads/screen-7/.", server.screen_info())
         with mock.patch.object(server, "spawn"):
             self.assertIn(" ~/Downloads/screen-7/.", server.open_url("https://example.org"))
@@ -80,24 +82,51 @@ class DesktopMcpTests(unittest.TestCase):
         server.SHARED_DISPLAY = None
         server.current = lambda: {"n": 1, "display": ":101", "port": 5911}
         with mock.patch.object(server.os, "uname") as uname, mock.patch.object(subprocess, "run") as x11, \
-                mock.patch.object(subprocess, "check_output") as status:
+                mock.patch.object(subprocess, "check_output") as status, mock.patch.object(server, "time") as clock:
+            clock.monotonic.return_value = 0
+
+            def sleep(seconds):
+                clock.monotonic.return_value += seconds
+
+            def slow(*_, timeout, **__):
+                sleep(min(timeout, 0.4))
+                if timeout < 0.4:
+                    raise subprocess.TimeoutExpired("tailscale", timeout)
+                return b'{}'
+
+            clock.sleep.side_effect = sleep
             uname.return_value.nodename = "example"
             x11.return_value.returncode = 0
             for result in (b'null', b'{}', b'bad json', b'{"TCP":{"5911":{"TCPForward":"localhost:5912"}}}',
                            FileNotFoundError(), PermissionError(), subprocess.CalledProcessError(1, "tailscale"),
-                           subprocess.TimeoutExpired("tailscale", 2)):
+                           subprocess.TimeoutExpired("tailscale", 1), b'[1]', b'{"TCP":{"5911":{"HTTPS":true}}}'):
                 with self.subTest(result=result):
-                    status.side_effect = [result]
+                    status.side_effect = [result] * 11
+                    clock.monotonic.return_value = 0
                     info = server.screen_info()
+                    # Only a screen without any forward can get one now.
+                    self.assertEqual(clock.sleep.called, result in (b'null', b'{}'))
+                    clock.sleep.reset_mock()
                     self.assertNotIn("vnc://example", info)
                     self.assertIn("5911:localhost:5911", info)
                     self.assertIn("vnc://localhost:5911", info)
                     self.assertIn("DISPLAY=:101", info)
-            # The daemon's next retry can fix sharing without recreating the screen.
-            status.side_effect = [b'{"TCP":{"5911":{"TCPForward":"localhost:5911"}}}']
-            self.assertIn("vnc://example:5911", server.screen_info())
-            status.assert_called_with(["tailscale", "serve", "status", "--json"],
-                                      stderr=subprocess.DEVNULL, timeout=2)
+            # The daemon shares a new screen just after the agent gets it.
+            ready = b'{"TCP":{"5911":{"TCPForward":"localhost:5911"}}}'
+            # After a reinstall, the old PC can still have the name "example" on the tailnet.
+            node = b'{"BackendState":"Running","Self":{"HostName":"example","DNSName":"example-1.example.ts.net."}}'
+            status.side_effect = [b'{}', ready, node]
+            self.assertIn("vnc://example-1:5911", server.screen_info())
+            self.assertEqual(status.call_args_list[-2].args[0], ["tailscale", "serve", "status", "--json"])
+            self.assertEqual(status.call_args.args[0], ["tailscale", "status", "--json", "--peers=false"])
+            # After tailscale down, the forward and DNS name can both still be there.
+            for state in (node.replace(b"Running", b"Stopped"), b'{"BackendState":"Running","Self":{}}',
+                          subprocess.TimeoutExpired("tailscale", 1)):
+                status.side_effect = [ready, state]
+                self.assertIn("5911:localhost:5911 example`", server.screen_info())
+            clock.monotonic.return_value, status.side_effect = 0, slow
+            self.assertNotIn("vnc://example", server.screen_info())
+            self.assertAlmostEqual(clock.monotonic.return_value, 1)  # with slow replies too
 
     def test_click_answers_after_x_shows_the_button_as_released(self):
         server = load_server()
@@ -159,30 +188,93 @@ class DesktopMcpTests(unittest.TestCase):
             mock.call("xdotool", "type", "--delay", mock.ANY, "--", "再", timeout=mock.ANY),
             mock.call("xmodmap", "-e", "keycode 8 = ", "-e", "keycode 97 = ")])
 
-    def test_a_key_waits_until_a_text_is_typed(self):
+    def test_keyboard_and_mouse_wait_for_each_other(self):
         server = load_server()
         server.SHARED_DISPLAY = ":101"
-        typing, finish, sent = threading.Event(), threading.Event(), []
 
         def run(*args, timeout=30):
-            if args[1] == "type":
-                typing.set()
+            action = "release" if args[0] == sys.executable else args[1]
+            if action == pause:
+                started.set()
                 self.assertTrue(finish.wait(10))
-            sent.append(args[1])
+            sent.append(action)
             return b""
 
-        with mock.patch.object(server, "run", run):
-            threads = [threading.Thread(target=tool, args=(text,), daemon=True)
-                       for tool, text in ((server.type_text, "text"), (server.key, "ctrl+w"))]
-            threads[0].start()
-            self.assertTrue(typing.wait(10))
-            threads[1].start()
-            threads[1].join(0.2)
-            self.assertEqual(sent, [])
-            finish.set()
-            for thread in threads:
-                thread.join(10)
-        self.assertEqual(sent, ["type", "key"])
+        text, click = (server.type_text, "text"), (server.click, 10, 20)
+        for first, second, pause, order in [
+            (text, (server.key, "ctrl+w"), "type", ["type", "key"]),
+            (text, click, "type", ["type", "mousemove", "release"]),
+            (click, text, "release", ["mousemove", "release", "type"]),
+        ]:
+            started, finish, sent = threading.Event(), threading.Event(), []
+            with self.subTest(order=order), mock.patch.object(server, "run", run), ThreadPoolExecutor(2) as pool:
+                a = pool.submit(*first)
+                try:
+                    self.assertTrue(started.wait(10))
+                    b = pool.submit(*second)
+                    with self.assertRaises(TimeoutError):
+                        b.result(0.2)
+                finally:
+                    finish.set()
+                self.assertEqual((a.result(), b.result()), ("ok", "ok"))
+                self.assertEqual(sent, order)
+
+    def test_a_stopped_agent_does_not_type_on(self):
+        text = "Every letter, in order. " * 20
+        for stop in (False, True):
+            with self.subTest(stop=stop):
+                server, typed, begun, read = load_server(), [], threading.Event(), threading.Event()
+                server.SHARED_DISPLAY = ":99"
+
+                def run(*args, timeout=30):
+                    typed.append(args[-1])
+                    begun.set()
+                    self.assertTrue(read.wait(10))
+                    return b""
+
+                def messages():
+                    yield json.dumps({"id": 7, "method": "tools/call", "params": {"name": "type_text", "arguments": {"text": text}}})
+                    self.assertTrue(begun.wait(10))
+                    yield json.dumps({"method": "notifications/cancelled", "params": {"requestId": 7 if stop else 6}})
+                    read.set()
+
+                sent = queue.Queue()
+                with mock.patch.object(server, "run", run), mock.patch.object(server, "send", sent.put), \
+                        mock.patch.object(server.sys, "stdin", messages()):
+                    server.serve()
+                    result = sent.get(timeout=10)["result"]
+                self.assertEqual(result.get("isError", False), stop)
+                self.assertEqual("".join(typed), text[:100] if stop else text)
+                self.assertLessEqual(max(map(len, typed)), 100)  # xdotool ends its part also when this server ends
+
+    def test_a_stopped_agent_does_not_run_the_line_that_it_types(self):
+        server, typed = load_server(), []
+        server.SHARED_DISPLAY, server.calling.id = ":99", 7
+
+        def run(*args, timeout=30):
+            typed.append(args[-1])
+            server.cancelled.add(7)
+            return b""
+
+        with mock.patch.object(server, "run", run), self.assertRaisesRegex(RuntimeError, "Stopped"):
+            server.type_text("one\ntwo\n")
+        self.assertEqual(typed, ["one"])
+
+    def test_a_stopped_text_keeps_its_spare_keys_until_the_app_has_read_them(self):
+        server, steps = load_server(), []
+        server.SHARED_DISPLAY, server.calling.id = None, 7
+
+        def run(*args, timeout=30):
+            steps.append(args[0])
+            if args[0] == "xdotool":
+                server.cancelled.add(7)
+            return b"keycode   8 =\n"
+
+        with mock.patch.object(server, "run", run), \
+                mock.patch.object(server.time, "sleep", steps.append), \
+                self.assertRaisesRegex(RuntimeError, "Stopped"):
+            server.type_text("\u00e9" * 101)
+        self.assertEqual(steps[-3:], ["xdotool", server.KEYS_WAIT, "xmodmap"])
 
     def test_a_line_break_types_a_return_key(self):
         server = load_server()
@@ -222,12 +314,14 @@ class DesktopMcpTests(unittest.TestCase):
             with mock.patch.object(subprocess, "run") as run:
                 run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
                 server.drag(400, 300, x2, 80)
-            held = " ".join(run.call_args.args[0]).split("mousedown 1")[1].split("mouseup 1")[0]
+            drag, wait = (call.args[0] for call in run.call_args_list)
+            held = " ".join(drag).split("mousedown 1")[1].split("mouseup 1")[0]
             moves = [tuple(map(int, m.split()[:2])) for m in held.split("mousemove ")[1:]]
             self.assertEqual(moves[-1], (x2, 80))
             for (x, y), (after, _) in zip(moves[-3:], moves[-2:]):
                 self.assertEqual((abs(x - after), y), (1, 80))
             self.assertTrue(all(0 <= x < 1440 for x, _ in moves), moves)
+            self.assertEqual(wait, (sys.executable, "-IS", str(SERVER.with_name("wait_button.py")), "1"))
 
     def test_windows_gives_the_place_on_the_screen_and_skips_a_window_that_closed(self):
         server = load_server()

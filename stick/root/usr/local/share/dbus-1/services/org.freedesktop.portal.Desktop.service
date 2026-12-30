@@ -1,0 +1,9 @@
+# D-Bus uses this file before the one of the xdg-desktop-portal package. All agent screens are
+# in one user session, which has no DISPLAY. The portal cannot open a dialog there, and each GTK
+# app waited more than a minute for it. Now apps get an error at once and use their own dialogs.
+# After the login of a desktop, the session has a display, and the portal starts as usual.
+# A check in xdg-desktop-portal.service is not enough: D-Bus does not see that it failed.
+[D-BUS Service]
+Name=org.freedesktop.portal.Desktop
+Exec=/bin/sh -c "systemctl --user show-environment | grep -Eq '^(WAYLAND_)?DISPLAY=.' && exec systemctl --user start xdg-desktop-portal.service"
+AssumedAppArmorLabel=unconfined

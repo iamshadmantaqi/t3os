@@ -636,3 +636,48 @@ class DevToolsTests(unittest.TestCase):
         missing = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("  MISS")]
         self.assertEqual(missing, ["playwright-chromium"], result.stdout + result.stderr)
         self.assertNotIn("All common tools present.", result.stdout)
+
+
+class AgentUpdateTests(unittest.TestCase):
+    def update(self, *tools, codex=".codex/packages/standalone/releases/1/bin/codex",
+               removed=False):
+        """Runs the hourly job with stand-ins for these tools. Returns its result and their calls."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir, log = Path(tmp, ".local/bin"), Path(tmp, "log")
+            bin_dir.mkdir(parents=True)
+            for name in (*tools, "curl"):
+                script = f'#!/bin/sh\necho "{name} $*" >>{log}\n'
+                if name == "curl":
+                    script += f"echo 'echo installer $CODEX_NON_INTERACTIVE >>{log}'\n"
+                file = Path(tmp, codex) if name == "codex" else Path(bin_dir, name)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(script)
+                file.chmod(0o755)
+                if name == "codex":
+                    Path(bin_dir, name).symlink_to(file)
+                    if removed:
+                        file.unlink()
+            result = subprocess.run(["bash", str(STICK / "root/usr/local/bin/t3os-update-agents")],
+                                    env={"HOME": tmp}, text=True, capture_output=True)
+            return result, log.read_text().splitlines()
+
+    def test_the_hourly_update_leaves_the_codex_server_alone(self):
+        result, calls = self.update("codex", "claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["curl -fsSL https://chatgpt.com/codex/install.sh", "installer 1",
+                                 "claude install latest", "codex --version", "claude --version"])
+
+    def test_a_codex_from_npm_updates_itself(self):
+        result, calls = self.update("codex", "claude", codex=".local/lib/node_modules/@openai/codex/bin/codex.js")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["codex update", "claude install latest", "codex --version", "claude --version"])
+
+    def test_the_hourly_update_does_not_bring_back_a_removed_codex(self):
+        result, calls = self.update("claude")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(calls, ["claude install latest", "claude --version"])
+
+    def test_the_hourly_update_does_not_bring_back_a_codex_whose_link_is_left(self):
+        result, calls = self.update("codex", "claude", removed=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(calls, ["claude install latest", "claude --version"])

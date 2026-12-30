@@ -140,12 +140,15 @@ can use at most 6 GB of memory and 1 GB of swap for each screen.
   `SessionStart` hook for Claude Code. An explicit `DISPLAY` wins (for example
   from SSH or `xvfb-run`), except one inherited from an outer agent that started
   this one.
+- A job in tmux belongs to no agent (`/etc/tmux.conf`). It still gets the `DISPLAY` of the
+  shell that starts its tmux session, and then it ends with that screen.
 - Shells also get the variables of the T3 Code service, such as `T3CODE_HOME`. If an
   agent starts a test copy of T3 Code, that copy can use your real data.
 - Codex keeps one `desktop` process for each thread until its app server restarts. Each
   one uses about 15 MB.
 - The main screen is `:99`, on VNC port 5999. Screen N is `:100+N`, on VNC port
-  5910+N. `tailscale serve` shares the ports on your tailnet.
+  5910+N. `tailscale serve` shares the ports on your tailnet. If you already
+  forward such a port to something else, that stays, and the screen is only on `localhost`.
 - T3 Code ends an agent after **Stop**, and 2 to 8 minutes after its last answer. The
   next message starts it again, and its first desktop action gives it the same screen
   back. At most 3 screens wait like this. With more, the oldest one closes early.

@@ -6,7 +6,15 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 export CODEX_NON_INTERACTIVE=1
 failed=0
 
-"$HOME/.local/bin/codex" update || failed=1
+# Not `codex update`: it also restarts the background server of open Codex terminals. The new
+# server would be part of this service, and systemd stops it when this script ends. That server
+# updates itself. This is the installer that `codex update` runs. A Codex that somebody
+# installed in another way, such as npm, still updates itself.
+if [[ -x $HOME/.local/bin/codex && $(readlink -f "$HOME/.local/bin/codex") == */packages/standalone/* ]]; then
+  { installer=$(curl -fsSL https://chatgpt.com/codex/install.sh) && sh <<<"$installer"; } || failed=1
+else
+  "$HOME/.local/bin/codex" update || failed=1
+fi
 "$HOME/.local/bin/claude" install latest || failed=1
 
 "$HOME/.local/bin/codex" --version || failed=1

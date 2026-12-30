@@ -2,6 +2,7 @@
 Run: python3 -m unittest discover tests"""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -69,12 +70,74 @@ class FileTests(unittest.TestCase):
             links = {path.name: str(path.readlink()) for path in Path(tmp, "usr/share/terminfo/x").iterdir()}
         self.assertEqual(links, {"xterm-ghostty": "/usr/share/terminfo/g/ghostty", "xterm-kitty": "/usr/share/terminfo/k/kitty"})
 
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_a_job_in_tmux_does_not_get_the_agent_that_started_the_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            person = {"PATH": os.environ["PATH"], "HOME": tmp, "TMUX_TMPDIR": tmp, "SHELL": "/bin/sh"}
+            agent = dict.fromkeys(("T3OS_AGENT", "T3OS_SCREEN", "T3OS_DISPLAY",
+                                   "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"), "/dev/null")
+            agent["BASH_ENV"] = "/usr/local/lib/t3os/agent-shell.sh"
+            tmux = ["tmux", "-f", str(ROOT / "etc/tmux.conf")]
+            # The last one has a server of its own, and a BASH_ENV that is not from t3os.
+            try:
+                for name, server, env, kept in (("agent", "shared", person | agent, {"T3OS_SCREEN"}),
+                                                ("person", "shared", person, set()),
+                                                ("own", "own", person | {"BASH_ENV": "/dev/null"}, {"BASH_ENV"})):
+                    call = [*tmux, "-L", server]
+                    subprocess.run([*call, "new-session", "-d", "-s", name, f"env >'{tmp}/{name}'; tmux wait-for -S {name}; sleep 60"],
+                                   env=env, check=True, timeout=10)
+                    subprocess.run([*call, "wait-for", name], env=person, check=True, timeout=10)
+                    found = {line.split("=", 1)[0] for line in Path(tmp, name).read_text().splitlines()}
+                    self.assertIn("HOME", found)
+                    self.assertEqual(found & set(agent), kept)
+            finally:
+                for server in ("shared", "own"):
+                    subprocess.run([*tmux, "-L", server, "kill-server"], env=person, capture_output=True)
+
     def test_background_job_command_keeps_shell_variables(self):
         # Without the option, systemd empties ${VAR} before the shell of the job sees it.
         commands = re.findall(r"`(systemd-run [^`]*)`", (ROOT / "etc/t3os/AGENTS.md").read_text())
         self.assertTrue(commands)
         for command in commands:
             self.assertIn("--expand-environment=no", command.split())
+
+    @unittest.skipUnless(shutil.which("apt-get"), "needs apt")
+    def test_apt_get_waits_for_another_agent_to_finish_installing(self):
+        import fcntl
+        import os
+        import select
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # A private package database with one installed package. Nothing to download or install.
+            for folder in ("var/lib/dpkg/updates", "var/lib/apt/lists/partial", "var/cache/apt/archives/partial"):
+                Path(tmp, folder).mkdir(parents=True)
+            dpkg = Path(tmp, "var/lib/dpkg")
+            (dpkg / "status").write_text("Package: t3os-test\nStatus: install ok installed\n"
+                                         "Architecture: all\nVersion: 1\n\n")
+            conf = Path(tmp, "apt.conf")
+            conf.write_text(f'Dir "{tmp}";\nDir::Etc::parts "{ROOT}/etc/apt/apt.conf.d";\n'
+                            f'Dir::State::status "{dpkg}/status";\nDir::Bin::dpkg "/bin/false";\n')
+            with (dpkg / "lock-frontend").open("w") as lock:
+                fcntl.lockf(lock, fcntl.LOCK_EX)
+                proc = subprocess.Popen(
+                    ["apt-get", "install", "-y", "t3os-test"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "APT_CONFIG": str(conf)})
+                self.addCleanup(proc.communicate)
+                self.addCleanup(proc.kill)
+                # apt-get prints the lock path on stdout while waiting, without a newline.
+                deadline = time.monotonic() + 5
+                progress = b""
+                while os.fsencode(lock.name) not in progress:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([proc.stdout], [], [], remaining)[0]:
+                        self.fail("apt-get did not report waiting for the lock within 5 seconds")
+                    chunk = proc.stdout.read1(4096)
+                    self.assertTrue(chunk, "apt-get exited without reporting a lock wait")
+                    progress += chunk
+                self.assertIn(b"Waiting for cache lock:", progress)
+            _, error = proc.communicate(timeout=10)
+            self.assertEqual(proc.returncode, 0, error)
 
     def test_every_link_to_this_repo_is_the_right_one(self):
         """With a wrong address, `t3os` and the doctor never see a new release."""
