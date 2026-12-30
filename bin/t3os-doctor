@@ -253,11 +253,25 @@ def check(group: str, name: str, linux_only: bool = False):
 @check("boot", "unlock")
 def boot_unlock(box: Box) -> Result:
     if box.linux:
-        if "crypt" not in run(["lsblk", "-no", "TYPE"])[1].split():
+        rows = map(str.split, run(["lsblk", "-nro", "TYPE,NAME"])[1].splitlines())
+        opened = [row[1] for row in rows if row[:1] == ["crypt"]]
+        if not opened:
             return OK, "no disk encryption"
-        if "tpm2-device" in read("/etc/crypttab"):
-            return OK, "encrypted, TPM unlock"
-        return FAIL, "encrypted disk asks for a passphrase at every boot"
+        lines = map(str.split, read("/etc/crypttab").splitlines())
+        at_boot = {line[0]: line[2:] + ["", ""] for line in lines if line and not line[0].startswith("#")}
+        # Boot also waits for each mount in fstab, whatever crypttab says about its disk.
+        mounts = [line for line in map(str.split, read("/etc/fstab").splitlines()) if len(line) > 3 and line[0][0] != "#"]
+        needed = {"/", box.fs(str(box.home))[1]} | {line[1] for line in mounts if not {"noauto", "nofail"} & set(line[3].split(","))}
+        for name in opened:
+            key, options = at_boot.get(name, ["", ""])[:2]
+            if key not in ("", "none", "-") or "tpm2-device=" in options:
+                continue
+            # Boot does not wait for a backup drive that somebody opened, unless this PC runs from it.
+            waits = name in at_boot and not {"noauto", "nofail"} & set(options.split(","))
+            mounted = run(["lsblk", "-no", "MOUNTPOINTS", f"/dev/mapper/{name}"])[1].splitlines()
+            if waits or needed & {mount.strip() for mount in mounted}:
+                return FAIL, "encrypted disk asks for a passphrase at every boot"
+        return OK, "encrypted, and no disk asks for a passphrase at boot"
     if "FileVault is On" in run(["fdesetup", "status"])[1]:
         return FAIL, "FileVault is on: after any reboot, SSH stays locked until someone logs in at the screen"
     return OK, "FileVault off"
@@ -921,13 +935,24 @@ def manifest_file(box: Box) -> Result:
     return OK, ""
 
 
+def codex_has_manifest(manifest: str) -> bool:
+    settings = read(CODEX_MANAGED)
+    if sys.version_info < (3, 11):  # no tomllib. A t3os PC has it
+        return "developer_instructions" in settings
+    import tomllib
+    try:
+        return tomllib.loads(settings).get("developer_instructions") == manifest
+    except tomllib.TOMLDecodeError:
+        return False
+
+
 @check("manifest", "linked")
 def manifest_linked(box: Box) -> Result:
     manifest = read(MANIFEST)
     loaded = {  # Claude Code: managed memory or the user file; Codex: managed config or the user file
         "Claude Code": bool(manifest) and read(CLAUDE_MANAGED / "CLAUDE.md") == manifest
         or str(MANIFEST) in read(box.home / ".claude/CLAUDE.md"),
-        "Codex": "developer_instructions" in read(CODEX_MANAGED)
+        "Codex": bool(manifest) and codex_has_manifest(manifest)
         or str(MANIFEST) in read(box.home / ".codex/AGENTS.md"),
     }
     unlinked = [name for name, ok in loaded.items() if not ok]
@@ -1288,6 +1313,8 @@ def limits_git_tmp_packs(box: Box) -> Result:
                     # os.walk follows a link that it starts from, and would count that folder twice.
                     deferred.extend((Path(dirpath, d), depth + 1, False) for d in kids if not os.path.islink(Path(dirpath, d)))
                     dirs[:] = []
+                elif depth == 3:  # to read every folder of the last level takes most of the time
+                    dirs[:] = [d for d in kids if os.path.isdir(os.path.join(dirpath, d, ".git"))]
                 else:
                     dirs[:] = kids
                 if time.monotonic() > deadline:
@@ -1360,6 +1387,23 @@ def mask_private_keys(text: str) -> str:
     return _KEY_WITHOUT_BEGIN.sub("[redacted]", _PRIVATE_KEY.sub("[redacted]", text))
 
 
+# Whole groups only. The colon after a label or before a text is not part of it.
+_HEX_AND_COLONS = re.compile(r"(?<!\w)[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4}(?!\w)|:(?=:)|(?<=:):)+")
+
+
+def mask_ipv6(match: "re.Match[str]") -> str:
+    """Hides an address, also a part of one. Times, PCI addresses, ::1 and names in code stay readable."""
+    text, after = match.group(), match.string[match.end():match.end() + 1]
+    groups = re.findall(r"\w+", text)
+    if len(groups) >= 4:
+        return text if re.fullmatch(r"(\w\w:){5}\w\w", text) else "IP"  # the rule for a MAC comes later
+    if "::" not in text or re.fullmatch(r":+|::1(:\d+)?|:::\d+", text):  # this PC, maybe with a port
+        return text
+    if len(groups) == 1 and text.endswith("::") and re.match(r"[\w{*]", after):  # f32::MAX, use cc::{Build}
+        return text
+    return "IP"
+
+
 def masker(box: str, names, user: str, private=()) -> Callable[[str], str]:
     """Replaces what is private in a text for a public report. `t3os feedback` uses it too."""
     def word(text: str) -> str:
@@ -1374,9 +1418,9 @@ def masker(box: str, names, user: str, private=()) -> Callable[[str], str]:
         (r"\beyJ[\w-]+\.[\w-]+\.[\w-]+", "[redacted]")]
     rules += [(r"[\w.-]+\.ts\.net", box + ".TAILNET"), (r"/(?:home|Users)/[^/\s'\",;]+", "~"),
               (r"[\w.+-]+@[\w.-]+", f"USER@{box}"), (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "IP"),
+              (_HEX_AND_COLONS, mask_ipv6),
               (r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b", "MAC"),
-              (r"\b(en|wl|ww)x[0-9a-f]{12}\b", r"\1xMAC"),  # names that systemd makes from the MAC
-              (r"\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){3,7}\b", "IP")]
+              (r"\b(en|wl|ww)x[0-9a-f]{12}\b", r"\1xMAC")]  # names that systemd makes from the MAC
     # The name of a project is private too.
     rules.append((rf"(~/(?:{'|'.join(CODE_ROOTS)}|\.t3/worktrees))/[^\s'\",;:)]+", r"\1/[redacted]"))
     # Claude Code names a folder after the whole path of a project: /tmp/claude-1000/-home-ann-Code-shop

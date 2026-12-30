@@ -121,15 +121,32 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertEqual(calls[-1], ("xmodmap", "-e", "keycode 8 = "))  # not the unused key 97
             calls.clear()
             server.type_text("\u00e9a\u0436\x92\u00e9\U0001f680b")  # 3 characters, 2 spare keys. \x92 has no key name
+        mark = " NoSymbol NoSymbol NoSymbol 0x10005433"
         self.assertEqual([c[-1] if c[0] == "xdotool" else c[2::2] for c in calls[1:]], [
-            ("keycode 8 = U00E9", "keycode 97 = U0436"), "\u00e9a\u0436\x92\u00e9",
-            ("keycode 8 = U1F680",), "\U0001f680b",
+            ("keycode 8 = U00E9" + mark, "keycode 97 = U0436" + mark), "\u00e9a\u0436\x92\u00e9",
+            ("keycode 8 = U1F680" + mark,), "\U0001f680b",
             ("keycode 8 = ", "keycode 97 = ")])
         # A session that is killed would keep the spare keys of a shared screen for good.
         with mock.patch.object(server, "run", run), mock.patch.object(server, "SHARED_DISPLAY", ":99"):
             calls.clear()
             server.type_text("\u00e9")
         self.assertEqual([c[0] for c in calls], ["xdotool"])
+
+    def test_typing_on_a_resumed_screen_reuses_keys_left_by_an_interrupted_text(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        # xmodmap -pke after the first process stopped with both spare keys in use.
+        keys = (b"keycode   8 = U4F60 NoSymbol U4F60 NoSymbol 0x10005433\n"
+                b"keycode  38 = a A a A\n"
+                b"keycode  97 = eacute Eacute eacute Eacute 0x10005433\n"
+                b"keycode 103 = U597D NoSymbol U597D\n")
+        with mock.patch.object(server, "run", return_value=keys) as run, mock.patch.object(server, "KEYS_WAIT", 0):
+            self.assertEqual(server.type_text("再"), "ok")
+        self.assertEqual(run.call_args_list, [
+            mock.call("xmodmap", "-pke"),
+            mock.call("xmodmap", "-e", "keycode 8 = U518D NoSymbol NoSymbol NoSymbol 0x10005433"),
+            mock.call("xdotool", "type", "--delay", mock.ANY, "--", "再", timeout=mock.ANY),
+            mock.call("xmodmap", "-e", "keycode 8 = ", "-e", "keycode 97 = ")])
 
     def test_a_key_waits_until_a_text_is_typed(self):
         server = load_server()
