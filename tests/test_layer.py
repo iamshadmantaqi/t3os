@@ -287,6 +287,23 @@ class LayerTests(unittest.TestCase):
             if name != "browser_packages":  # the browsers ask for these themselves
                 self.assertRegex(box, rf"\$\{{?{name}\b")
 
+    def test_a_failed_download_keeps_the_key_of_github(self):
+        apt = self.tmp / "apt"
+        (apt / "sources.list.d").mkdir(parents=True)
+        key, source = apt / "keyrings/githubcli-archive-keyring.gpg", apt / "sources.list.d/github-cli.list"
+        text = (STICK / "root/usr/local/lib/t3os/packages.sh").read_text().replace("/etc/apt", str(apt))
+        curl = 'curl() ( [ "$2" != -o ] || exec >"$3"; printf "$BODY"; exit "$STATUS" )'
+
+        def add(body, status):
+            subprocess.run(["bash", "-euo", "pipefail", "-c", f"{curl}\n{text}\nadd_github_source"], check=True,
+                           env={"PATH": "/usr/bin:/bin", "BODY": body, "STATUS": str(status)})
+            self.assertEqual(list(key.parent.iterdir()), [key])
+            return key.read_text(), source.exists()
+        self.assertEqual(add("first key", 0), ("first key", True))
+        self.assertEqual(add("half", 18), ("first key", True))
+        self.assertEqual(add("", 0), ("first key", True))
+        self.assertEqual(add("second key", 0), ("second key", True))
+
 
 if __name__ == "__main__":
     unittest.main()

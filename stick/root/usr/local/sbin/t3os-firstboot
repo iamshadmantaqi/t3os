@@ -12,7 +12,7 @@ state=/var/lib/t3os
 user=$T3OS_USER
 current=start
 mkdir -p "$state"
-# confold: keep our /etc/issue and other edited config files without a prompt.
+# confold: keep config files that we changed, such as /etc/gai.conf, without a prompt.
 apt=(apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef
   -o Dpkg::Options::=--force-confold)
 
@@ -185,8 +185,9 @@ try_tool_install() {
 
 tools() {
   # Get Node and npx before an optional GitHub release can stop the tool list.
-  try_tool_install 'command -v vp >/dev/null || curl -fsSL https://vite.plus | bash' 'Vite+'
-  try_tool_install 'command -v uv >/dev/null || curl -fsSL https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh' 'uv'
+  # Not through a pipe: half of an installer can leave a program, and then the retry skips it.
+  try_tool_install 'command -v vp >/dev/null || { script=$(curl -fsSL https://vite.plus) && bash <<<"$script"; }' 'Vite+'
+  try_tool_install 'command -v uv >/dev/null || { script=$(curl -fsSL https://astral.sh/uv/install.sh) && UV_NO_MODIFY_PATH=1 sh <<<"$script"; }' 'uv'
   try_tool_install 'bash /usr/local/share/t3os/install-linux-user.sh' 'user tools'
   one_apt try_tool_install 'npx -y playwright@latest install-deps chromium' 'Playwright dependencies'
 }
