@@ -10,8 +10,10 @@
 This command prints, and it records. You do the work. It never changes the
 system, and it never runs anything that it downloads.
 
-It asks GitHub which release is the newest when you run info, guide or update,
-and once a day when a session starts. It sends nothing else by itself.
+It asks GitHub which release is the newest when you run info, guide, update or
+doctor, and once a day when a session starts. The doctor also asks Google or
+Cloudflare for the time. A new feedback draft runs the doctor, but sends
+nothing from the report.
 
 Python standard library only. The tests also run on Python 3.9 (macOS).
 """

@@ -131,6 +131,14 @@ is never copied. The plan lists what leaves this computer before you say "go", a
   asks `www.google.com` for the time, or `www.cloudflare.com` if that does not work. These
   servers see the IP address of your network too. A new `t3os feedback` draft also runs the
   doctor, so these requests happen before your yes. They contain nothing from the report.
+- **Background checks.** The PC sets its clock with the time servers of Ubuntu and
+  Cloudflare. Each hour it updates Claude Code and Codex. Every 2 minutes it pings your
+  router. If that fails, it pings `1.1.1.1`, and if that fails too, it tries
+  `pkgs.tailscale.com`. First boot also asks `pkgs.tailscale.com` if there is internet, or
+  `archive.ubuntu.com` if that does not work. It asks `pkgs.tailscale.com` for the time too,
+  or `www.cloudflare.com` if that does not work. The servers see the IP address of your
+  network too. Package updates and installers are under
+  [What t3os changes in Ubuntu](#what-t3os-changes-in-ubuntu).
 
 T3 Code, Claude Code, Codex and Chrome have their own rules.
 

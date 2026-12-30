@@ -122,8 +122,8 @@ Your agents use it, and you can too: `ssh t3os t3os info`.
 | Command | Does |
 |---|---|
 | `t3os info` | Version, updates and hardware of the PC, and if a newer release is out |
-| `t3os guide` | [Known catches](../README.md#known-catches) from the newest release. It also works offline |
-| `t3os feedback` | Writes a report about t3os. It is sent only after you say yes |
+| `t3os guide catches` | [Known catches](../README.md#known-catches) from the newest release. It also works offline |
+| `t3os feedback --help` | How to write a report about t3os. It is sent only after you say yes |
 | `t3os update` | What a newer release changes, and how an agent applies it |
 | `t3os doctor` | The check below, on the PC itself |
 
