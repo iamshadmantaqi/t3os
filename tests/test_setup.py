@@ -1,4 +1,5 @@
 """Run setup scripts with simulated disks, network and services."""
+import json
 import os
 import re
 import shlex
@@ -446,7 +447,7 @@ sed 1d "answer$n"
     def test_an_already_ready_pc_after_a_temporary_name_is_still_skipped(self):
         new = "192.0.2.5\nbuild-1\nt3os\nfirst boot pending\n"
         ready = "192.0.2.5\nbuild-1\nbox\nready: ssh sam@box\nrestarted\n"
-        old = "192.0.2.9\nbuild-1\nother\nready: ssh sam@other\nrestarted\n"
+        old = "192.0.2.9\nbuild-1\nother\nready: ssh sam@other\nearlier\nrestarted\n"
         silent = "192.0.2.5\n"  # Still discovered, but no reply until it has a name.
         result = self.wait(new, *[silent] * 4, ready, second=old, args=())
         self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (0, "ready: 192.0.2.5"), result.stdout)
@@ -458,9 +459,33 @@ sed 1d "answer$n"
                 self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (0, "ready: 192.0.2.5"), result.stdout + result.stderr)
 
     def test_without_a_name_it_does_not_take_a_pc_that_was_ready_before(self):
-        old, new = "192.0.2.5\nbuild-1\nbox-1\nready: x\nrestarted\n", "192.0.2.9\nbuild-1\nbox-2\nready: x\nrestarted\n"
-        result = self.wait(old, old, new.replace("restarted\n", ""), new, args=("-i", "key"))
-        self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (0, "ready: 192.0.2.9"), result.stdout)
+        silent = "192.0.2.5\n"  # found, but too busy to answer
+        old = "192.0.2.5\nbuild-1\nbox-1\nready: x\nearlier\nrestarted\n"
+        new = "192.0.2.9\nbuild-1\nbox-2\nready: x\nrestarted\n"
+        for answers in ((old, old, new.replace("restarted\n", ""), new), (silent, old, new), (silent, silent, old, old, new)):
+            with self.subTest(answers=answers):
+                result = self.wait(*answers, args=("-i", "key"))
+                self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (0, "ready: 192.0.2.9"), result.stdout)
+                self.assertIn("skipping box-1 (already ready)", result.stdout)
+        # One that restarts while we wait is ours, also when it was silent until then. A name always counts.
+        for answers, args in (((silent, silent, new.replace(".9", ".5")), ()), ((silent, old), ("box-1",))):
+            with self.subTest(answers=answers, args=args):
+                result = self.wait(*answers, args=args)
+                self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (0, "ready: 192.0.2.5"), result.stdout)
+
+    def test_the_pc_says_when_its_last_restart_was(self):
+        ask = (STICK / "wait.sh").read_text().split('"$user@$address" \'\n', 1)[1].split("' </dev/null", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in {"etc/t3os/build-id": "build-1\n", "etc/issue": "Ubuntu\n  t3os: ready: x\n",
+                               "var/lib/t3os/done": "", "proc/uptime": "300.25 1200.50\n"}.items():
+                Path(tmp, name).parent.mkdir(parents=True, exist_ok=True)
+                Path(tmp, name).write_text(text)
+            for waited, condition, end in ((269, "no", "earlier\nrestarted\n"), (270, "no", "restarted\n"), (269, "yes", "")):
+                with self.subTest(waited=waited, condition=condition):
+                    code = re.sub(r"/(etc|var|proc)/", rf"{tmp}/\1/", ask.replace("""'"$((SECONDS + 30))"'""", str(waited + 30)))
+                    result = subprocess.run(["bash", "-c", f"systemctl() {{ echo {condition}; }}; hostname() {{ echo box; }}\n{code}"],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.stdout, "build-1\nbox\nready: x\n" + end, result.stderr)
 
     def test_it_leaves_a_pc_that_gets_another_name(self):
         # Two PCs from one stick. The first one found is not the one that we wait for.
@@ -509,11 +534,34 @@ tar() { :; }
                                         env={"screens": screens}, text=True, capture_output=True)
                 self.assertEqual("started update" in result.stdout, screens in ("fresh", "idle"), result.stderr)
 
+    def test_the_main_screen_does_not_replace_a_forward_of_the_user(self):
+        share = (STICK / "desktop.sh").read_text().split("restart t3os-wm t3os-panel t3os-spaced'\n", 1)[1] \
+            .split("\n# Re-added every run", 1)[0]
+        mocks = """
+r() { bash -c "$1"; }
+tailscale() { if [[ $* == "serve status --json" ]]; then echo "$forwards"; else echo "$*" >&2; fi; }
+export -f tailscale
+"""
+        for forward, command, message in ((None, "serve --bg --tcp 5999 tcp://localhost:5999\n", ""),
+                                          ("localhost:5999", "", ""),
+                                          ("localhost:8080", "", "VNC not shared: this box already forwards port 5999")):
+            other = {"TCPForward": "localhost:5999"}  # the main screen on another port
+            forwards = {"TCP": {"5914": other, "5999": {"TCPForward": forward}, "6000": other}} if forward else {}
+            with self.subTest(forward=forward):
+                result = subprocess.run(["bash", "-c", mocks + share], text=True, capture_output=True, check=True,
+                                        env={"forwards": json.dumps(forwards, indent=2), "PATH": os.environ["PATH"]})
+                self.assertEqual(result.stderr, command)
+                self.assertTrue(result.stdout.startswith(message) and bool(result.stdout) == bool(message), result.stdout)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "needs tomllib, which the PC has")
     def test_codex_keeps_one_desktop_table(self):
+        import tomllib
         writer = (STICK / "desktop.sh").read_text().split("r 'python3 -' <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
         old, new = 'command = "/opt/t3os/desktop-mcp/bin/python"\n', 'command = "/usr/bin/python3"\n'
+        key = 'default_tools_approval_mode = "approve"'
         for header in ("", "[mcp_servers.desktop]\n", "[mcp_servers.desktop] # desktop\n", "  [mcp_servers.desktop]\n",
-                       '[mcp_servers.desktop] # was command = "/opt/t3os/desktop-mcp/bin/python"\n'):
+                       '[mcp_servers.desktop] # was command = "/opt/t3os/desktop-mcp/bin/python"\n',
+                       '[mcp_servers."desktop"]\n', "[mcp_servers . desktop]\n", """ [ "mcp_servers"\t.'desktop' ] # desktop\n"""):
             with self.subTest(header=header), tempfile.TemporaryDirectory() as home:
                 config = Path(home) / ".codex/config.toml"
                 config.parent.mkdir()
@@ -522,9 +570,37 @@ tar() { :; }
                     subprocess.run([sys.executable, "-c", writer], env={"HOME": home}, check=True)
                 text = config.read_text()
                 self.assertEqual(text.count("[mcp_servers.desktop]"), 1, text)
-                self.assertEqual(text.count('default_tools_approval_mode = "approve"'), 1, text)
-                self.assertIn(header, text)
+                self.assertEqual(text.count(key), 1, text)
+                self.assertIn(header.partition("#")[2], text)
                 self.assertIn(("\n  " if header else "\n") + new, text)
+                self.assertEqual(tomllib.loads(text)["mcp_servers"]["desktop"]["command"], "/usr/bin/python3")
+                # The setting of another server does not count.
+                config.write_text(f"[mcp_servers.desktop]\n  [mcp_servers.x]\n  {key}\n")
+                subprocess.run([sys.executable, "-c", writer], env={"HOME": home}, check=True)
+                self.assertEqual(config.read_text().count(key), 2)
+        # Only the desktop server gets the setting, also after a comment with its name, and at the end of the file.
+        for text in (f'[mcp_servers.x]\n{key.replace("approve", "ask")}\n# [mcp_servers.desktop]\n[mcp_servers."desktop"]\ncommand = "y"\n',
+                     '[mcp_servers.x]\n# [mcp_servers.desktop]\n', 'model = "m"\n[mcp_servers.desktop.env]\nA = "1"\n[mcp_servers.desktop]'):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as home:
+                config = Path(home) / ".codex/config.toml"
+                config.parent.mkdir()
+                config.write_text(text)
+                subprocess.run([sys.executable, "-c", writer], env={"HOME": home}, check=True)
+                before, after = tomllib.loads(text), tomllib.loads(config.read_text())
+                self.assertEqual(after["mcp_servers"].pop("desktop")["default_tools_approval_mode"], "approve")
+                before["mcp_servers"].pop("desktop", None)
+                self.assertEqual(after, before)
+        # Codex could not read these after the change, so they stay as they are.
+        for text in ('[mcp_servers]\ndesktop = { command = "x" }\n', '[mcp_servers.desktop]\n[mcp_servers."desktop"]\n',
+                     'instructions = """\n[mcp_servers.desktop]\n"""\n',
+                     'instructions = """\n[mcp_servers.desktop]\n"""\n[mcp_servers.desktop]\ncommand = "x"\n',
+                     'instructions = """\n[mcp_servers."desktop"]\n"""\n[mcp_servers.desktop]\n' + key + "\n"):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as home:
+                config = Path(home) / ".codex/config.toml"
+                config.parent.mkdir()
+                config.write_text(text)
+                self.assertNotEqual(subprocess.run([sys.executable, "-c", writer], env={"HOME": home}, capture_output=True).returncode, 0)
+                self.assertEqual(config.read_text(), text)
 
     def test_desktop_restores_the_main_screen_after_each_viewer_resize(self):
         setup = re.search(r"r '(systemctl --user daemon-reload[^']+)'", (STICK / "desktop.sh").read_text())[1]

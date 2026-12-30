@@ -67,13 +67,13 @@ pre { margin: 1.1rem 0 1.3rem; font: 0.84rem/1.75 "Plex Mono", ui-monospace, mon
 </main>
 <section class="start" aria-label="Start">
 <p><strong>This erases the spare PC.</strong> Your agent sets it up from your own computer. You need an Intel or AMD PC and a USB drive.</p>
-<a class="open" href="https://app.t3.codes/new?prompt=Set%20up%20t3os%20for%20me.%20Run%20this%20command%2C%20then%20follow%20~%2Ft3os%2Fsetup%2FPLAYBOOK.md%3A%0Acurl%20-fsSL%20-o%20~%2Ft3os.tar.gz%20https%3A%2F%2Fgithub.com%2Fpingdotgg%2Ft3os%2Freleases%2Flatest%2Fdownload%2Ft3os.tar.gz%20%26%26%20mkdir%20~%2Ft3os%20%26%26%20tar%20xzf%20~%2Ft3os.tar.gz%20-C%20~%20%26%26%20rm%20~%2Ft3os.tar.gz%0AIf%20~%2Ft3os%20already%20exists%2C%20use%20that%20folder.">Open in T3 Code</a>
+<a class="open" href="https://app.t3.codes/new?prompt=Set%20up%20t3os%20for%20me.%20Run%20this%20command%2C%20then%20follow%20~%2Ft3os%2Fsetup%2FPLAYBOOK.md%3A%0Ash%20-c%20%27d%3D%24%28mktemp%20-d%20~%2F.t3os.XXXXXX%29%20%26%26%20curl%20-fsSL%20https%3A%2F%2Fgithub.com%2Fpingdotgg%2Ft3os%2Freleases%2Flatest%2Fdownload%2Ft3os.tar.gz%20%7C%20tar%20xzf%20-%20-C%20%22%24d%22%20%26%26%20mv%20%22%24d%2Ft3os%22%20~%20%26%26%20rmdir%20%22%24d%22%27%0AIf%20~%2Ft3os%20already%20exists%2C%20use%20that%20folder.">Open in T3 Code</a>
 <a class="source" href="https://github.com/pingdotgg/t3os">GitHub</a>
 <details>
 <summary>or copy prompt</summary>
 <p>Open a coding agent on your own computer: T3 Code, Claude Code or Codex. Paste this:</p>
 <pre id="prompt">Set up t3os for me. Run this command, then follow ~/t3os/setup/PLAYBOOK.md:
-curl -fsSL -o ~/t3os.tar.gz https://github.com/pingdotgg/t3os/releases/latest/download/t3os.tar.gz &amp;&amp; mkdir ~/t3os &amp;&amp; tar xzf ~/t3os.tar.gz -C ~ &amp;&amp; rm ~/t3os.tar.gz
+sh -c 'd=$(mktemp -d ~/.t3os.XXXXXX) &amp;&amp; curl -fsSL https://github.com/pingdotgg/t3os/releases/latest/download/t3os.tar.gz | tar xzf - -C "$d" &amp;&amp; mv "$d/t3os" ~ &amp;&amp; rmdir "$d"'
 If ~/t3os already exists, use that folder.</pre>
 <button type="button">Copy prompt</button>
 </details>

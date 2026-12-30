@@ -80,24 +80,42 @@ class DesktopMcpTests(unittest.TestCase):
         server.SHARED_DISPLAY = None
         server.current = lambda: {"n": 1, "display": ":101", "port": 5911}
         with mock.patch.object(server.os, "uname") as uname, mock.patch.object(subprocess, "run") as x11, \
-                mock.patch.object(subprocess, "check_output") as status:
+                mock.patch.object(subprocess, "check_output") as status, mock.patch.object(server, "time") as clock:
+            clock.monotonic.return_value = 0
+
+            def sleep(seconds):
+                clock.monotonic.return_value += seconds
+
+            def slow(*_, timeout, **__):
+                sleep(min(timeout, 0.4))
+                if timeout < 0.4:
+                    raise subprocess.TimeoutExpired("tailscale", timeout)
+                return b'{}'
+
+            clock.sleep.side_effect = sleep
             uname.return_value.nodename = "example"
             x11.return_value.returncode = 0
             for result in (b'null', b'{}', b'bad json', b'{"TCP":{"5911":{"TCPForward":"localhost:5912"}}}',
                            FileNotFoundError(), PermissionError(), subprocess.CalledProcessError(1, "tailscale"),
-                           subprocess.TimeoutExpired("tailscale", 2)):
+                           subprocess.TimeoutExpired("tailscale", 1), b'[1]', b'{"TCP":{"5911":{"HTTPS":true}}}'):
                 with self.subTest(result=result):
-                    status.side_effect = [result]
+                    status.side_effect = [result] * 11
+                    clock.monotonic.return_value = 0
                     info = server.screen_info()
+                    # Only a screen without any forward can get one now.
+                    self.assertEqual(clock.sleep.called, result in (b'null', b'{}'))
+                    clock.sleep.reset_mock()
                     self.assertNotIn("vnc://example", info)
                     self.assertIn("5911:localhost:5911", info)
                     self.assertIn("vnc://localhost:5911", info)
                     self.assertIn("DISPLAY=:101", info)
-            # The daemon's next retry can fix sharing without recreating the screen.
-            status.side_effect = [b'{"TCP":{"5911":{"TCPForward":"localhost:5911"}}}']
+            # The daemon shares a new screen just after the agent gets it.
+            status.side_effect = [b'{}', b'{"TCP":{"5911":{"TCPForward":"localhost:5911"}}}']
             self.assertIn("vnc://example:5911", server.screen_info())
-            status.assert_called_with(["tailscale", "serve", "status", "--json"],
-                                      stderr=subprocess.DEVNULL, timeout=2)
+            self.assertEqual(status.call_args[0][0], ["tailscale", "serve", "status", "--json"])
+            clock.monotonic.return_value, status.side_effect = 0, slow
+            self.assertNotIn("vnc://example", server.screen_info())
+            self.assertAlmostEqual(clock.monotonic.return_value, 1)  # with slow replies too
 
     def test_click_answers_after_x_shows_the_button_as_released(self):
         server = load_server()

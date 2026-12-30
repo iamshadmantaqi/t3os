@@ -286,13 +286,17 @@ def check_screen(d: str, kind: str) -> None:
 
 
 def shared_on_tailnet(port: int) -> bool:
-    # The daemon retries failed forwards when other screens open or close.
-    try:
-        status = subprocess.check_output(["tailscale", "serve", "status", "--json"],
-                                         stderr=subprocess.DEVNULL, timeout=2)
-        return json.loads(status)["TCP"][str(port)]["TCPForward"] == f"localhost:{port}"
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return False
+    deadline = time.monotonic() + 1  # the daemon can still be busy with a new screen
+    while True:
+        try:
+            status = subprocess.check_output(["tailscale", "serve", "status", "--json"],
+                                             stderr=subprocess.DEVNULL, timeout=deadline - time.monotonic())
+            forward = ((json.loads(status) or {}).get("TCP") or {}).get(str(port))
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+            return False
+        if forward or time.monotonic() + 0.1 > deadline:
+            return forward == {"TCPForward": f"localhost:{port}"}
+        time.sleep(0.1)
 
 
 @tool
