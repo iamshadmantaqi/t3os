@@ -51,6 +51,8 @@ the setup.
   choose **Send F8** in it first.
 - You can also open a screen directly: `vnc://t3os:5911` is screen 1,
   `vnc://t3os:5912` is screen 2.
+- Chrome on screen 1 saves downloads in `~/Downloads/screen-1/`, and so on. The files stay
+  after the screen closes.
 - For your own picture on all screens, save it on the PC as
   `~/.config/t3os/wallpaper.png`. New screens use it. For the main screen, also run
   `systemctl --user restart t3os-panel`.

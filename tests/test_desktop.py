@@ -237,6 +237,16 @@ systemctl() {
         setup = (ROOT / "usr/local/sbin/t3os-desktop-setup").read_text()
         self.assertNotRegex(setup, r"command -v google-chrome\b(?!-stable)")
 
+    def test_openbox_has_no_keys_for_programs_that_t3os_does_not_install(self):
+        setup = (ROOT / "usr/local/sbin/t3os-desktop-setup").read_text()
+        command = re.search(r"^sed -e .*?(?= /etc/xdg/openbox/rc\.xml >)", setup, re.M | re.S).group()
+        keys = {"A-F4": "", "A-Print": "scrot -s", "A-Tab": "", "W-e": "kfmclient openProfile", "Print": "scrot"}
+        ubuntu = "".join(f'<keybind key="{key}">\n<action name="Execute"><command>{program}</command></action>\n</keybind>\n'
+                         for key, program in keys.items())
+        config = subprocess.run(["bash", "-c", command], check=True, capture_output=True, text=True,
+                                input=f"<openbox_config>\n<keyboard>\n{ubuntu}</keyboard>\n</openbox_config>\n").stdout
+        self.assertEqual([key.get("key") for key in ET.fromstring(config).iter("keybind")], ["A-F4", "A-Tab", "W-a"])
+
     def test_openbox_does_not_bind_its_shortcuts_again_when_text_changes_the_keyboard(self):
         setup = (ROOT / "usr/local/sbin/t3os-desktop-setup").read_text()
         command = re.search(r"^sed -e .*?(?= /etc/xdg/openbox/rc\.xml >)", setup, re.M | re.S).group()
@@ -321,6 +331,47 @@ class SpaceDaemonTests(unittest.TestCase):
                 spaces.create("Claude", "session")
         self.assertEqual(spaces.live, {})
 
+    def test_the_socket_file_of_a_killed_x_server_does_not_block_its_number(self):
+        self.only(1)
+        path = Path(self.space.x_socket(1))
+        with socket.socket(socket.AF_UNIX) as x:
+            x.bind(str(path))
+            x.listen()
+            self.assertTrue(self.space.taken(1))
+        with mock.patch("os.getuid", return_value=os.getuid() + 1):  # another account's
+            self.assertTrue(self.space.taken(1))
+        with mock.patch.object(self.space.os, "remove", side_effect=PermissionError):
+            self.assertTrue(self.space.taken(1))
+        self.assertTrue(path.exists())
+        self.assertFalse(self.space.taken(1))
+        self.assertFalse(path.exists())
+
+    def test_only_a_socket_file_is_removed_for_a_new_screen(self):
+        self.only(1)
+        path = Path(self.space.x_socket(1))
+        path.write_text("a file")
+        self.assertTrue(self.space.taken(1))
+        self.assertEqual(path.read_text(), "a file")
+        path.unlink()
+        path.symlink_to(self.home / "gone")
+        self.assertTrue(self.space.taken(1))
+        self.assertTrue(path.is_symlink())
+
+    @unittest.skipUnless(sys.platform == "linux", "abstract sockets")
+    def test_an_x_server_cannot_start_while_its_old_socket_file_is_removed(self):
+        self.only(1)
+        path = self.space.x_socket(1)
+        with socket.socket(socket.AF_UNIX) as x:
+            x.bind(path)
+
+        def remove(file):
+            with socket.socket(socket.AF_UNIX) as x, self.assertRaises(OSError):
+                x.bind("\0" + path)  # what each X server does first
+            os.unlink(file)
+        with mock.patch.object(self.space.os, "remove", side_effect=remove) as removed:
+            self.assertFalse(self.space.taken(1))
+        removed.assert_called_once()
+
     def test_a_viewer_cannot_resize_the_screen_of_an_agent(self):
         self.space.Spaces().create("Claude")
         self.assertIn("-AcceptSetDesktopSize=0", self.mocks["in_space"].call_args_list[0][0])
@@ -365,18 +416,26 @@ class SpaceDaemonTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "all 3 spaces"):
             spaces.create("f")
 
+    def test_two_screens_never_save_downloads_in_the_same_folder(self):
+        spaces, folders = self.space.Spaces(), set()
+        for n in (spaces.create("Claude"), spaces.create("Codex")):
+            preferences = self.home / f".cache/t3os/spaces/{n}/chrome/Default/Preferences"
+            folders.add(json.loads(preferences.read_text())["download"]["default_directory"])
+            self.assertEqual(preferences.parents[2].stat().st_mode & 0o777, 0o700)
+        self.assertEqual(folders, {f"{self.home}/Downloads/screen-{n}" for n in (1, 2)})
+
     def test_a_new_screen_never_gets_the_files_of_an_old_one(self):
         self.only(1)  # so the next screen must get the old number
         spaces = self.space.Spaces()
         n = spaces.create("Claude")
         folder = self.home / f".cache/t3os/spaces/{n}"
-        (folder / "chrome").mkdir()
+        (folder / "chrome/old").touch()
         with mock.patch.object(self.space.shutil, "rmtree"):  # as when a file cannot be deleted
             spaces.destroy(n)
             with self.assertRaises(RuntimeError):
                 spaces.create("Codex")
         self.assertEqual(spaces.create("Codex"), n)
-        self.assertEqual(list(folder.iterdir()), [])
+        self.assertFalse((folder / "chrome/old").exists())
 
     def test_closing_an_old_screen_keeps_the_new_one_of_the_same_session(self):
         spaces = self.space.Spaces()

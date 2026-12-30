@@ -50,6 +50,17 @@ class DesktopMcpTests(unittest.TestCase):
         self.assertTrue(replies[1]["result"]["isError"])
         self.assertEqual(replies[2]["error"]["code"], -32601)
 
+    def test_agents_hear_the_download_folder_of_their_screen(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        server.current = lambda: {"n": 7, "display": ":107", "port": 5917}
+        with mock.patch.object(server, "check_screen"), mock.patch.object(server, "shared_on_tailnet"):
+            self.assertIn(" ~/Downloads/screen-7/.", server.screen_info())
+        with mock.patch.object(server, "spawn"):
+            self.assertIn(" ~/Downloads/screen-7/.", server.open_url("https://example.org"))
+            server.SHARED_DISPLAY = ":99"
+            self.assertNotIn("Downloads", server.open_url("https://example.org"))
+
     def test_screen_info_checks_the_shared_display_before_reporting_it(self):
         server = load_server()
         server.SHARED_DISPLAY = ":99"
