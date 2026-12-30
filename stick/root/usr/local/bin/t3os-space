@@ -41,7 +41,7 @@ import sys
 import threading
 import time
 from html import escape
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISSOCK
 
 DIR = "/tmp/t3os-spaces"
 SOCK = f"{DIR}/ctl.sock"
@@ -274,22 +274,47 @@ def x_runs(n: int) -> bool:
     return listens(n) and os.path.exists(x_socket(n))
 
 
+def x_file_blocks(path: str) -> bool:
+    """An X server uses this socket file, or it is something that we must not delete. A killed
+    X server leaves its file. That one goes, because start() waits for the file of the new server."""
+    try:
+        st = os.lstat(path)
+        # An ordinary file refuses a connection too.
+        if S_ISSOCK(st.st_mode) and st.st_uid == os.getuid():
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(2)
+                probe.connect(path)
+    except FileNotFoundError:
+        return False
+    except ConnectionRefusedError:
+        with contextlib.suppress(OSError):  # then this number stays in use, and create() takes another
+            os.remove(path)
+        return os.path.lexists(path)
+    except OSError:  # it runs, but does not answer
+        pass
+    return True
+
+
 def taken(n: int) -> bool:
     """Something else uses n: an X server, a program on its port, an agent that outlived the
     last screen n, whose apps would open here, or files of that screen that nobody can delete."""
     path = x_socket(n)
-    if listens(n) or os.path.exists(path) or on_display(n, kept=True):
+    if listens(n) or on_display(n, kept=True):
         return True
-    # An X server with its own /tmp can still hold the display's abstract socket.
-    # Try the name without connecting to the other screen.
-    if sys.platform == "linux":
-        with socket.socket(socket.AF_UNIX) as probe:
+    with socket.socket(socket.AF_UNIX) as probe:
+        # An X server with its own /tmp can still hold the display's abstract socket.
+        # Try the name without connecting to the other screen.
+        if sys.platform == "linux":
             try:
                 probe.bind("\0" + path)
             except OSError as e:
                 if e.errno == errno.EADDRINUSE:
                     return True
                 raise
+        # An X server takes that name before it makes its socket file. So while the probe has
+        # the name, the file cannot be of a server that is just starting.
+        if x_file_blocks(path):
+            return True
     # destroy leaves files when Chrome still writes its profile.
     shutil.rmtree(f"{HOME}/.cache/t3os/spaces/{n}", ignore_errors=True)
     return os.path.exists(f"{HOME}/.cache/t3os/spaces/{n}")
@@ -322,7 +347,13 @@ class Spaces:
     def start(self, n: int, key: str) -> None:
         """Starts the X server and the desktop of screen n, and shares it."""
         # google-chrome looks for this folder and puts the profile of the screen in it.
-        os.makedirs(f"{HOME}/.cache/t3os/spaces/{n}", mode=0o700)
+        folder = f"{HOME}/.cache/t3os/spaces/{n}"
+        os.makedirs(folder, mode=0o700)
+        os.makedirs(f"{folder}/chrome/Default")
+        # When two Chromes download a file with the same name into one folder, and the second starts
+        # before the first ends, only one file is left. So each screen has its own folder.
+        with open(f"{folder}/chrome/Default/Preferences", "w") as f:
+            json.dump({"download": {"default_directory": f"{HOME}/Downloads/screen-{n}"}}, f)
         gpu = sorted(glob.glob("/dev/dri/renderD*"))[:1]
         in_space(n, "Xvnc", display(n), "-geometry", "1440x900", "-depth", "24", "-localhost",
                  "-rfbport", str(port(n)), "-SecurityTypes", "VncAuth",
