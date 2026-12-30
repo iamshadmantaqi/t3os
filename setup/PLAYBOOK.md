@@ -347,7 +347,7 @@ drive in place until checking finishes.
 
 Save the build ID from section 8. Before power-on, start `wait.sh` (section 10).
 The installer takes
-the largest internal SSD, or the largest internal disk if there is no SSD. It
+the largest internal SSD of 60 GB or more, or else the largest internal disk. It
 never takes a USB drive. That may not be the disk with the old system. ERASE
 stops when the box has more than one internal disk. Have the user disconnect the
 disks that they want to keep, or turn them off in the firmware setup. Before

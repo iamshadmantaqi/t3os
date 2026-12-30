@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,49 @@ class TimeTests(unittest.TestCase):
             with self.subTest(value=value), mock.patch.object(doctor, "run", return_value=(rc, value, "")) as run:
                 self.assertEqual(doctor.boot_time_sync(None)[0], expected)
                 run.assert_called_once_with(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], timeout=3)
+
+
+class TailscaleTests(unittest.TestCase):
+    def _box(self, linux: bool, path: str = "") -> doctor.Box:
+        box = object.__new__(doctor.Box)
+        box.linux = linux
+        box.path = path
+        box.env = {"PATH": path} if path else {}
+        return box
+
+    def test_missing_tailscale_on_linux_does_not_probe_macos_app(self):
+        missing = (None, "", "[Errno 2] No such file or directory: \x27/Applications/Tailscale.app/Contents/MacOS/Tailscale\x27")
+        with mock.patch.object(doctor, "run", return_value=missing) as run:
+            self.assertEqual(doctor.boot_tailscale(self._box(linux=True)), (doctor.FAIL, "tailscale not installed"))
+            run.assert_not_called()
+
+    def test_missing_tailscale_on_macos_uses_app_bundle_only_when_present(self):
+        app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        missing = (None, "", f"[Errno 2] No such file or directory: {app!r}")
+        with mock.patch.object(doctor.os.path, "isfile", return_value=False), \
+                mock.patch.object(doctor, "run", return_value=missing) as run:
+            self.assertEqual(doctor.boot_tailscale(self._box(linux=False)), (doctor.FAIL, "tailscale not installed"))
+            run.assert_not_called()
+
+        reply = json.dumps({"BackendState": "Running", "Self": {"DNSName": "box.your-tailnet.ts.net."}})
+        with mock.patch.object(doctor.os.path, "isfile", side_effect=lambda p: p == app), \
+                mock.patch.object(doctor, "run", return_value=(0, reply, "")) as run:
+            self.assertEqual(doctor.boot_tailscale(self._box(linux=False)), (doctor.OK, "box.your-tailnet.ts.net"))
+            run.assert_called_once_with([os.path.realpath(app), "status", "--json"], env={})
+
+    def test_tailscale_on_path_resolves_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real = base / "tailscale-real"
+            real.write_text("#!/bin/sh\n")
+            real.chmod(0o755)
+            link = base / "tailscale"
+            link.symlink_to(real)
+            reply = json.dumps({"BackendState": "Running", "Self": {"DNSName": "host.your-tailnet.ts.net."}})
+            with mock.patch.object(doctor, "run", return_value=(0, reply, "")) as run:
+                self.assertEqual(doctor.boot_tailscale(self._box(linux=True, path=tmp)),
+                                 (doctor.OK, "host.your-tailnet.ts.net"))
+                run.assert_called_once_with([os.path.realpath(str(link)), "status", "--json"], env={"PATH": tmp})
 
 
 class LidTests(unittest.TestCase):
@@ -168,6 +212,20 @@ class OomTests(unittest.TestCase):
                     self.assertIn("systemd-oomd journal unavailable", detail)
             run.side_effect = [(1, "", ""), (0, "", "")]
             self.assertEqual(doctor.jobs_oom(None), (doctor.OK, "no OOM kills in 30 days"))
+
+    def test_a_task_blocked_in_io_wait_is_reported(self):
+        kernel = "INFO: task jbd2/dm-0-8:512 blocked in I/O wait for more than 122 seconds.\n"
+        def run(cmd, **kwargs):
+            if "_TRANSPORT=kernel" not in cmd:
+                return 0, "", ""
+            # journalctl ignores case only when the pattern has no capital letter.
+            pattern = cmd[cmd.index("--grep") + 1]
+            self.assertEqual(pattern, pattern.lower())
+            return (0, kernel, "") if re.search(pattern, kernel, re.I) else (1, "", "")
+        with mock.patch.object(doctor, "run", side_effect=run):
+            status, detail = doctor.jobs_oom(None)
+        self.assertEqual(status, doctor.WARN)
+        self.assertIn("jbd2/dm-0-8 blocked for over 122s", detail)
 
 
 class WatchdogTests(unittest.TestCase):

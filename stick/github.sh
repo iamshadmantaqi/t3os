@@ -9,7 +9,8 @@
 # Safe to run again. Each step skips what already works.
 set -euo pipefail
 host=${1:?usage: github.sh <ssh-host>}
-r() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" "$@"; }
+# Check the PC's own key. A shared connection could already be forwarding this computer's agent.
+r() { ssh -a -S none -o BatchMode=yes -o ConnectTimeout=10 "$host" "$@"; }
 gh auth token --hostname github.com >/dev/null 2>&1 || {
   echo "github: gh is not signed in on this computer. Sign in on the PC itself:
   ssh -t $host gh auth login --hostname github.com --git-protocol ssh --web" >&2
@@ -60,7 +61,8 @@ fi
 
 echo "== $name: GitHub checks"
 # GitHub exits 1 even when it accepts the key.
-r 'echo "gh: $(gh api user --jq .login)"
+r 'login=$(gh api user --jq .login) || exit
+   echo "gh: $login"
    reply=$(ssh -T git@github.com </dev/null 2>&1) || :
    echo "$reply" | grep -ow "successfully authenticated" || {
      echo "github: SSH check failed: $reply" >&2
