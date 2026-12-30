@@ -90,6 +90,7 @@ class AgentShellTests(unittest.TestCase):
             by_key = base / "t3os-spaces/by-key"
             by_key.mkdir(parents=True)
             (by_key / "session").write_text(":101\n")
+            (by_key / "inner").write_text(":102\n")
             (base / ".X11-unix").mkdir()
             x1.bind(str(base / ".X11-unix/X101"))
             x2.bind(str(base / ".X11-unix/X102"))
@@ -98,20 +99,15 @@ class AgentShellTests(unittest.TestCase):
                 {"T3OS_AGENT": "codex", "CODEX_THREAD_ID": "session"},
                 {"T3OS_AGENT": "claude", "CLAUDE_CODE_SESSION_ID": "session"},
             ):
-                with self.subTest(agent=agent_env["T3OS_AGENT"]):
-                    env = {"PATH": "/usr/bin:/bin", "BASH_ENV": str(hook), **agent_env}
-                    out = subprocess.check_output(
-                        ["bash", "-c", 'echo "$DISPLAY"; env -u DISPLAY bash -c \'echo "${DISPLAY-unset}"\''],
-                        text=True, stdin=subprocess.DEVNULL, env=env,
-                    )
-                    self.assertEqual(out.split(), [":101", "unset"])
-
-                    # A nested agent launched from a headless command still gets its own screen.
-                    (by_key / "inner").write_text(":102\n")
-                    nested = subprocess.check_output(
-                        ["bash", "-c",
-                         'env -u DISPLAY env T3OS_AGENT=codex CODEX_THREAD_ID=inner bash -c \'echo "${DISPLAY-unset}"\''],
-                        text=True, stdin=subprocess.DEVNULL, env=env,
-                    )
-                    self.assertEqual(nested.strip(), ":102")
-                    (by_key / "inner").unlink()
+                # A child stays headless even with a private mapping. A nested agent gets its screen.
+                for extra, parent, nested in (({}, ":101", ":102"), ({"T3OS_DISPLAY": ":99"}, ":99", ":99")):
+                    with self.subTest(agent=agent_env["T3OS_AGENT"], display=parent):
+                        env = {"PATH": "/usr/bin:/bin", "BASH_ENV": str(hook), **agent_env, **extra}
+                        out = subprocess.check_output(
+                            ["bash", "-c", """
+                            echo "$DISPLAY"
+                            env -u DISPLAY bash -c 'echo "${DISPLAY-unset}"'
+                            DISPLAY=:380 bash -c 'echo "$DISPLAY"'  # such as xvfb-run
+                            env -u DISPLAY T3OS_AGENT=codex CODEX_THREAD_ID=inner bash -c 'echo "${DISPLAY-unset}"'
+                            """], text=True, stdin=subprocess.DEVNULL, env=env)
+                        self.assertEqual(out.split(), [parent, "unset", ":380", nested])

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -663,17 +664,25 @@ Do not start before your user says yes to {newest.version}.""")
 def notice_state(**change) -> dict:
     """When this PC asked GitHub, what it said, and when an agent told the user."""
     path = CACHE / "notice.json"
-    try:
-        state = json.loads(path.read_text())
-    except (OSError, ValueError):
-        state = {}
-    if change:
+
+    def read():
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    if not change:
+        return read()
+    CACHE.mkdir(parents=True, exist_ok=True)
+    # Lock a stable file: each writer replaces notice.json with a new inode.
+    with (CACHE / "notice.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = read()
         state.update(change)
-        CACHE.mkdir(parents=True, exist_ok=True)
         part = path.with_suffix(f".{os.getpid()}")
         part.write_text(json.dumps(state))
         part.replace(path)
-    return state
+        return state
 
 
 def seconds(text) -> float:

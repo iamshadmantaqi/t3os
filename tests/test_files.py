@@ -56,6 +56,13 @@ class FileTests(unittest.TestCase):
             for path in (ROOT / folder).iterdir():
                 self.assertTrue(path.stat().st_mode & 0o100, path)
 
+    @unittest.skipUnless(shutil.which("systemd-tmpfiles"), "needs systemd")
+    def test_ssh_from_ghostty_and_kitty_finds_the_terminal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["systemd-tmpfiles", f"--root={tmp}", "--create", ROOT / "etc/tmpfiles.d/t3os-terminals.conf"], check=True)
+            links = {path.name: str(path.readlink()) for path in Path(tmp, "usr/share/terminfo/x").iterdir()}
+        self.assertEqual(links, {"xterm-ghostty": "/usr/share/terminfo/g/ghostty", "xterm-kitty": "/usr/share/terminfo/k/kitty"})
+
     def test_background_job_command_keeps_shell_variables(self):
         # Without the option, systemd empties ${VAR} before the shell of the job sees it.
         commands = re.findall(r"`(systemd-run [^`]*)`", (ROOT / "etc/t3os/AGENTS.md").read_text())

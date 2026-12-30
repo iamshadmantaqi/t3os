@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
@@ -510,6 +511,49 @@ wait $two
 
 
 class DevToolsTests(unittest.TestCase):
+    def test_a_tool_from_github_needs_a_release_tag(self):
+        tools = {  # its newest tag, the file of that release, and where the program is in it
+            "delta": ("0.1", "delta-0.1-x86_64-unknown-linux-musl.tar.gz", "delta-0.1-x86_64-unknown-linux-musl/delta"),
+            "lazygit": ("v0.2", "lazygit_0.2_Linux_x86_64.tar.gz", "lazygit"),
+            "fd": ("v0.3", "fd-v0.3-x86_64-unknown-linux-musl.tar.gz", "fd-v0.3-x86_64-unknown-linux-musl/fd"),
+            "rg": ("0.4", "ripgrep-0.4-x86_64-unknown-linux-musl.tar.gz", "ripgrep-0.4-x86_64-unknown-linux-musl/rg"),
+            "just": ("0.5", "just-0.5-x86_64-unknown-linux-musl.tar.gz", "just"),
+            "cloc": ("v0.6", "cloc-0.6.pl", None),
+            "hyperfine": ("v0.7", "hyperfine-v0.7-x86_64-unknown-linux-musl.tar.gz", "hyperfine-v0.7-x86_64-unknown-linux-musl/hyperfine")}
+        stubs = dict.fromkeys("git gh tig jq btop tmux fnm ffmpeg yt-dlp tokei go bun vp pnpm opencode ccusage npx".split(), "") | {
+            "uname": '[ "$1" = -s ] && echo Linux || echo x86_64',
+            # A lookup answers $ANSWER with the project and its tag. A download is a real file.
+            "curl": """for url; do :; done
+                case $url in
+                */releases/latest) p=${url#https://github.com/} p=${p%/releases/latest}
+                    printf "$ANSWER" "$p" "$(cat "$HOME/tags/${p#*/}")"; exit $STATUS ;;
+                esac
+                echo "$url" >>"$HOME/downloads"; cp "$HOME/files/${url##*/}" $3"""}
+        for status, answer, works in (("0", "https://github.com/%s/releases/tag/%s", True), ("0", "https://github.com/%s/releases", False),
+                                      ("35", "", False), ("56", "https://github.com/%s/releases/tag/%s", False)):
+            with self.subTest(curl=status, answer=answer), tempfile.TemporaryDirectory() as tmp:
+                for name, text in stubs.items():
+                    Path(tmp, name).write_text(f"#!/bin/bash\n{text}\n")
+                    Path(tmp, name).chmod(0o755)
+                for name in ("bash", "cat", "chmod", "cp", "install", "mkdir", "mktemp", "rm", "tar"):
+                    Path(tmp, name).symlink_to(shutil.which(name))
+                Path(tmp, "tags").mkdir()
+                Path(tmp, "files").mkdir()
+                Path(tmp, "downloads").touch()
+                for tool, (tag, file, inner) in tools.items():
+                    Path(tmp, "tags", {"rg": "ripgrep"}.get(tool, tool)).write_text(tag)
+                    Path(tmp, "program").write_text(f"This is {tool}")
+                    if inner:
+                        with tarfile.open(Path(tmp, "files", file), "w") as archive:
+                            archive.add(Path(tmp, "program"), inner)
+                    else:
+                        shutil.copy(Path(tmp, "program"), Path(tmp, "files", file))
+                result = subprocess.run(["bash", str(STICK / "install-linux-user.sh")], text=True, capture_output=True,
+                                        env={"HOME": tmp, "PATH": tmp, "STATUS": status, "ANSWER": answer})
+                installed = {path.name: path.read_text() for path in Path(tmp, ".local/bin").iterdir()}
+                self.assertEqual(installed, {tool: f"This is {tool}" for tool in tools} if works else {}, result.stderr)
+                self.assertEqual(len(Path(tmp, "downloads").read_text().split()), len(tools) if works else 0)
+
     def test_a_blocked_website_costs_only_its_own_tool(self):
         stubs = dict.fromkeys("git gh delta lazygit tig rg fd jq btop tmux ffmpeg cloc tokei just hyperfine go vp pnpm npx".split(), "") | {
             "uname": '[ "$1" = -s ] && echo Linux || echo x86_64',

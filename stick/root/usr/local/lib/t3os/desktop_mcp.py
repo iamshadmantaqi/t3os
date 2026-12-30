@@ -35,6 +35,7 @@ SPACES = "/tmp/t3os-spaces"
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 SCROLL = {"up": "4", "down": "5", "left": "6", "right": "7"}
 KEYS_WAIT = 0.2  # seconds an app needs to read its keys before and after a change of the keyboard
+TYPING_MARK = "0x10005433"  # "T3" in X11's vendor-specific keysym range
 CHROME = ["google-chrome", "--force-dark-mode", "--ozone-platform=x11", "--password-store=basic",
           "--no-first-run", "--no-default-browser-check"]
 
@@ -394,16 +395,22 @@ def type_with_spare_keys(text: str) -> None:
     # again right after the press. An app that reads the key later loses the
     # character. So put them on spare keys before typing, and leave them there
     # until the app is done. Type in parts if there are more than spare keys.
-    spare = re.findall(r"^keycode +(\d+) =\s*$", run("xmodmap", "-pke").decode(), re.M)
+
+    # The screen can outlive a process killed while typing. X11 uses the first four
+    # keysyms for its two groups. Mark the fifth so the next process can reuse our
+    # keys without taking any of the user's. Free them all even after a shorter text.
+    keymap = run("xmodmap", "-pke").decode()
+    borrowed = re.findall(rf"^keycode +(\d+) = (?:\S+ ){{4}}{TYPING_MARK}$", keymap, re.M)
+    spare = borrowed + re.findall(r"^keycode +(\d+) =\s*$", keymap, re.M)
     if not spare:
         raise RuntimeError("this screen has no spare keys for characters outside ASCII")
-    used = 0
+    used = len(borrowed)
     try:
         while text:
             extra = list(dict.fromkeys(c for c in text if c > "\x9f"))
             end = text.index(extra[len(spare)]) if len(extra) > len(spare) else len(text)
             used = max(used, min(len(extra), len(spare)))
-            set_keys(spare, [f"U{ord(c):04X}" for c in extra[:len(spare)]])
+            set_keys(spare, [f"U{ord(c):04X} NoSymbol NoSymbol NoSymbol {TYPING_MARK}" for c in extra[:len(spare)]])
             time.sleep(KEYS_WAIT)
             type_keys(text[:end])
             time.sleep(KEYS_WAIT)
@@ -419,8 +426,7 @@ def type_text(text: str) -> str:
     # xdotool types "\n" as Linefeed, which GTK ignores, and "\r" as Return.
     text = text.replace("\r\n", "\n").replace("\n", "\r")
     with type_lock:
-        # A session that ends in the middle of a text does not free the spare keys. On a
-        # private screen that is fine, but a shared screen would never get them back.
+        # Only a private screen has one owner of its spare keys.
         if text.isascii() or SHARED_DISPLAY:
             type_keys(text)
         else:
