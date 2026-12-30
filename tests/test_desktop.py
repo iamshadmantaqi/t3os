@@ -51,18 +51,22 @@ class DesktopTests(unittest.TestCase):
         header = (ROOT / "usr/local/share/t3os/desktop.png").read_bytes()[16:24]
         self.assertEqual("%dx%d" % struct.unpack(">II", header), SIZE)
 
-    def test_the_main_screen_waits_for_the_drivers_and_not_for_a_gpu(self):
+    def test_the_main_screen_waits_only_for_a_gpu_that_can_get_a_render_node(self):
         unit = (ROOT / "etc/systemd/user/t3os-display.service").read_text()
         command = re.search(r"^ExecStart=/bin/sh -c '(.*?)'$", unit, re.M | re.S).group(1)
-        with tempfile.TemporaryDirectory() as tmp:
-            command = command.replace("\\\n", "").replace("$$", "$").replace("/dev/dri", tmp)
-            command = command.replace("/usr/bin/Xvnc", "echo")
-            for driver, option in (("", ""), (f"touch {tmp}/renderD128", f" -rendernode {tmp}/renderD128")):
-                with self.subTest(driver=driver):
-                    tools = f"sleep() {{ echo waits; }}\nudevadm() {{ {driver or ':'}; }}\n"
-                    out = subprocess.check_output(["sh", "-c", tools + command], text=True)
-                    self.assertTrue(out.startswith(":99 "), out[:20])
-                    self.assertTrue(out.endswith(f"-desktop %H{option}\n"), out)
+        network, qemu = "00:03.0 0200: 8086:100e", "00:02.0 0300: 1234:1111 (rev 02)"
+        aspeed, intel = "03:00.0 0300: 1a03:2000 (rev 41)", "00:02.0 0300: 8086:46a6 (rev 0c)"
+        nvidia = "01:00.0 0302: 10de:2684 (rev a1)"
+        for chips, waits in (((), False), ((network,), False), ((network, qemu), False), ((aspeed,), False),
+                             ((intel,), True), ((aspeed, nvidia), True)):
+            with self.subTest(chips=chips), tempfile.TemporaryDirectory() as tmp:
+                run = command.replace("\\\n", "").replace("$$", "$").replace("/dev/dri", tmp)
+                run = run.replace("/usr/bin/Xvnc", "echo")
+                # The driver makes the render node during the first wait.
+                tools = f"lspci() {{ echo '{chr(10).join(chips)}'; }}\nsleep() {{ touch {tmp}/renderD128; }}\n"
+                out = subprocess.check_output(["sh", "-c", tools + run], text=True)
+                self.assertTrue(out.startswith(":99 "), out[:20])
+                self.assertEqual(f"-rendernode {tmp}/renderD128" in out, waits, out)
 
     def test_the_bar_and_the_windows_mark_the_active_one_with_the_same_colors(self):
         bar = (ROOT / "etc/xdg/t3os/tint2rc").read_text()

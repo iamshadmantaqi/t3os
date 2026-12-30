@@ -7,10 +7,12 @@
 Description=Agent screen (Xvnc :99)
 
 [Service]
-# At boot the GPU driver can still be loading, so wait up to 30 s until Linux has set up
-# the hardware that it found (one mini PC started in software rendering without this).
-# Not until there is a render node: some virtual machines and servers never get one.
-ExecStart=/bin/sh -c 'udevadm settle -t 30; \
+# At boot the GPU driver can still be loading, so wait up to 30 s for its
+# render node (one mini PC started in software rendering without this).
+# Do not wait when the PC has no graphics chip, or only one that never gets a render node:
+# Hyper-V (1414), QEMU (1234), and the ASPEED (1a03) and Matrox (102b) chips of servers.
+ExecStart=/bin/sh -c 'if lspci -n | grep " 03..: " | grep -qvE " (1414|1234|1a03|102b):"; then \
+  for i in $(seq 60); do ls /dev/dri/renderD* >/dev/null 2>&1 && break; sleep 0.5; done; fi; \
   gpu=$(ls /dev/dri/renderD* 2>/dev/null | head -n 1); \
   exec /usr/bin/Xvnc :99 -geometry 1440x900 -depth 24 -localhost -rfbport 5999 \
   -SecurityTypes VncAuth -PasswordFile %h/.config/t3os/vncpasswd -AlwaysShared -desktop %H \
