@@ -24,7 +24,8 @@ known=${T3OS_HOME:-$HOME/.config/t3os}/known_hosts
 
 # One line for each fact: the build ID, the name, the step on its screen, and "restarted"
 # after the last restart. systemd skips the first boot when `done` is there, so only then
-# its condition is "no". Until then the PC still has a restart to go.
+# its condition is "no". Until then the PC still has a restart to go. Sticks up to v0.0.8
+# have the step in /etc/issue.
 ask() { # <address> [<ssh option>]...
   local address=$1
   shift
@@ -33,7 +34,7 @@ ask() { # <address> [<ssh option>]...
   python3 -c 'import os, signal, sys; signal.alarm(30); os.execvp("ssh", ["ssh", *sys.argv[1:]])' \
     -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$known" "$@" "$user@$address" '
-    cat /etc/t3os/build-id; hostname; echo "$(sed -n "s/^  t3os: //p" /etc/issue)"
+    cat /etc/t3os/build-id; hostname; echo "$(sed -n "s/^  t3os: //p" /etc/issue /etc/issue.d/t3os.issue)"
     if [ -e /var/lib/t3os/done ] && [ "$(systemctl show -p ConditionResult --value t3os-firstboot)" = no ]; then
       echo restarted
     fi' </dev/null

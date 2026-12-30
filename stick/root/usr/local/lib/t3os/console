@@ -4,6 +4,8 @@
 # Two lines are for programs too, so they have no color codes: `t3os <release>` at the
 # first column (the t3os command changes it after an update), and `  t3os: STATUS`
 # (tests/vm-install.sh waits for it). No other line may start with `t3os `.
+# Not in /etc/issue: that is a config file of Ubuntu's base-files, and when we change it, the
+# next version of it stops apt with a question. The login screen shows both, ours last.
 # The mark uses full blocks only, because the console font has no half blocks.
 #
 # The bar says what a person has to know: pink, it works. Yellow, something needs a look.
@@ -28,7 +30,7 @@ case $status in
     color=$yellow_bar title="A STEP FAILED. IT TRIES AGAIN BY ITSELF"
     text="You do not have to do anything yet. Is this still here in 15 minutes? Then give
   your agent a photo of this screen." ;;
-  incomplete*|"dev tools incomplete"*)
+  incomplete*|"dev tools incomplete"*|ready:*"(Tailscale not joined:"*)
     color=$yellow_bar title="READY, BUT SOMETHING IS MISSING"
     text="The PC works. Give your agent a photo of this screen, and it installs the rest." ;;
   ready*)
@@ -40,6 +42,7 @@ case $status in
   Do not turn the PC off." ;;
 esac
 release=$(/usr/local/lib/t3os/release || echo "unknown version")
+mkdir -p /etc/issue.d
 {
   # Clear the screen first, so each new status replaces the last one.
   printf '\e[H\e[2J'
@@ -61,4 +64,4 @@ MARK
   echo
   bar "$color" "$title"
   printf '\n  %s\n\n  t3os: %s\n\n' "$text" "$status"
-} >/etc/issue
+} >/etc/issue.d/t3os.issue

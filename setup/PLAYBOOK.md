@@ -635,6 +635,6 @@ tell the user that.
    size. If Windows then asks to format the drive, they choose Cancel.
 5. WSL has its own network, so `find.sh` and `wait.sh` do not see the box without
    Tailscale. Run `find.sh` once anyway to write `known_hosts`, then read the
-   address on the box's screen and check `/etc/t3os/build-id` and `/etc/issue`
+   address on the box's screen and check `/etc/t3os/build-id` and `/etc/issue.d/t3os.issue`
    over SSH instead of running `wait.sh`.
 6. Delete the ISO from Downloads. It holds the same secrets as the drive.

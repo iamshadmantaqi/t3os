@@ -227,7 +227,7 @@ what a PC was installed from and how it was updated:
   first boot sets the time of the first line, after it corrected the clock.
 - No host names, user names or addresses.
 - The file has the append-only flag, so only `>>` works, as root. After you add a
-  line, update the console too: replace the one line in `/etc/issue` that starts with
+  line, update the console too: replace the one line in `/etc/issue.d/t3os.issue` that starts with
   `t3os `. The new text is `t3os $(/usr/local/lib/t3os/release)`.
 
 ## Install test

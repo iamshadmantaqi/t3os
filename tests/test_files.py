@@ -50,6 +50,12 @@ class FileTests(unittest.TestCase):
                         any(line.startswith(Path(u).name + ":") for u in units)]
                 self.assertEqual(ours, [])
 
+    def test_the_login_screen_leaves_the_file_of_ubuntu_alone(self):
+        """/etc/issue is a config file of base-files. When we change it, its next version stops apt with a question."""
+        ours = [path for path in [STICK / "late.sh", *ROOT.rglob("*")] if path.is_file() and
+                re.search(r"[>|] */etc/issue(?!\.d/)|sed -i.* /etc/issue(?!\.d/)", path.read_text(errors="ignore"))]
+        self.assertEqual(ours, [])
+
     def test_programs_are_executable_in_git(self):
         """late.sh sets the modes at the install, but an update takes them from Git (UPDATING.md)."""
         for folder in ("usr/local/bin", "usr/local/sbin", "etc/networkd-dispatcher/routable.d", "etc/update-motd.d"):
