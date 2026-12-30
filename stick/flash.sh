@@ -149,6 +149,9 @@ os.environ["LC_ALL"] = "C"  # `progress` reads English
 write = ["dd", f"if={iso}", "bs=4M", "status=progress", "oflag=direct", "conv=fsync"]
 if subprocess.run(write, stdout=fd).returncode:
     sys.exit(1)
+# The dd of Ubuntu 26.04 can ignore oflag=direct and leave a copy in memory. Drop that copy,
+# or cmp reads it and not the drive.
+subprocess.run(["blockdev", "--flushbufs", dev], check=True)
 print("t3os: checking", flush=True)
 # cmp shows no progress, so a second dd feeds it.
 feed = subprocess.Popen(["dd", f"if={iso}", "bs=4M", "status=progress"], stdout=subprocess.PIPE)

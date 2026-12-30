@@ -155,6 +155,19 @@ PATH=/nonexistent
             with self.subTest(system=system):
                 self.assertEqual(self.flash("eject", system=system).returncode, 0)
 
+    def test_the_check_drops_the_copy_in_memory_first(self):
+        code = (STICK / "flash.sh").read_text().split("<<'PYTHON'", 1)[1].split("\n", 1)[1].split("\nPYTHON\n", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            for tool in ("dd", "blockdev", "cmp"):
+                Path(tmp, tool).write_text(f'#!/bin/sh\necho "{tool} $*" >>{tmp}/log\n')
+                Path(tmp, tool).chmod(0o755)
+            Path(tmp, "drive").touch()
+            result = subprocess.run([sys.executable, "-c", code, "iso", f"{tmp}/drive", "1"],
+                                    env={"PATH": f"{tmp}:/usr/bin:/bin"}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            log = Path(tmp, "log").read_text()
+        self.assertRegex(log, r"(?s)^dd .*blockdev --flushbufs \S+/drive\n.*cmp ")
+
     def test_finds_the_iso_that_build_made(self):
         result = self.flash("ok", built=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -180,6 +193,9 @@ netplan() {
     echo "$1"
     if [ "$1" = generate ]; then
         [ "$2" = --root-dir ] && grep -q 'long enough' "$3/etc/netplan/61-t3os-wifi.yaml"
+    elif [ "$1" = apply ]; then
+        # Netplan requests 0640 for root:systemd-network files, subject to the caller's umask.
+        python3 -c 'import os; os.close(os.open("lan.network", os.O_CREAT | os.O_WRONLY, 0o640))'
     fi
 }
 """
@@ -196,6 +212,8 @@ netplan() {
             self.assertEqual(boot("short77", False), ["generate"])
             self.assertFalse(live.exists())
             self.assertEqual(boot("long enough"), ["generate", "apply"])
+            self.assertEqual(live.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(Path(tmp, "lan.network").stat().st_mode & 0o777, 0o640)
             good = live.read_text()
             self.assertEqual(boot("long enough"), [])
             self.assertEqual(boot("short77", False), ["generate"])
@@ -208,6 +226,7 @@ netplan() {
 ip() { echo 'default via 192.0.2.1'; }
 ping() { return 1; }
 curl() { test "$https" = up; }
+timeout() { shift; "$@"; }
 tailscale() { echo "{\"BackendState\": \"${state:-Running}\"}"; }
 logger() { :; }
 systemctl() { if [ "$1" = -q ]; then [ -z "$disabled" ]; else echo "$*"; fi; }
@@ -231,6 +250,20 @@ netplan() { echo "$*"; }
             actions = "".join(check("down") for _ in range(10))
             self.assertEqual(actions.count("apply"), 4)
             self.assertNotIn("reboot", actions)
+
+    def test_a_tailscaled_that_hangs_is_restarted(self):
+        script = (STICK / "root/usr/local/sbin/net-watchdog").read_text()
+        script = script.replace("/run/net-watchdog.count", "count")
+        mocks = r"""
+ip() { echo 'default via 192.0.2.1'; }
+ping() { :; }
+timeout() { return 124; }
+tailscale() { sleep 60; }
+systemctl() { [ "$1" = -q ] || echo "$*"; }
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.check_output(["sh", "-c", mocks + script], cwd=tmp, text=True, timeout=10)
+        self.assertEqual(out, "restart tailscaled\n")
 
     def test_wifi_that_is_soft_blocked_gets_unblocked_at_every_boot(self):
         script = (STICK / "root/usr/local/sbin/t3os-wifi").read_text()
@@ -495,6 +528,35 @@ tar() { :; }
 
 
 class GitHubSetupTests(unittest.TestCase):
+    def test_final_ssh_check_uses_the_authentication_message(self):
+        # Run the final remote command with a simulated reply from GitHub.
+        mocks = r"""
+gh() { :; }
+ssh() {
+    case "${!#}" in
+        hostname) echo box ;;
+        *known_hosts*) cat >/dev/null ;;
+        *"gh api user"*) bash -c '
+            gh() { echo octocat; }
+            git() { :; }
+            ssh() { echo "$ssh_reply" >&2; return "$ssh_code"; }
+        '"${!#}" ;;
+    esac
+}
+"""
+        script = mocks + (STICK / "github.sh").read_text()
+        for code, reply in ((1, "Hi octocat! You've successfully authenticated, but GitHub does not provide shell access."),
+                            (255, "Permission denied (publickey).")):
+            with self.subTest(code=code):
+                env = {"GIT_NAME": "Tester", "GIT_EMAIL": "tester@example.org", "ssh_reply": reply, "ssh_code": str(code)}
+                result = subprocess.run(["bash", "-c", script, "github", "box"], env=env, text=True, capture_output=True)
+                if code == 1:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("successfully authenticated", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(reply, result.stderr)
+
     def test_existing_signing_key_is_not_readded_under_pipefail(self):
         # When `gh api user/ssh_signing_keys` emits more than a pipe buffer, `grep -qF`
         # closes the pipe after matching the first line and `gh` exits with SIGPIPE (141).

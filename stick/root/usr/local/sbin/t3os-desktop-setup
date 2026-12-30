@@ -22,12 +22,14 @@ usermod -aG render,video,kvm "${T3OS_USER:-${SUDO_USER:-$(id -un 1000)}}"
 command -v cargo >/dev/null || "${apt[@]}" install "${rust_packages[@]}"
 # Openbox with the t3os theme, one desktop (so the bar shows every window), and the
 # t3os menu, which Super+A opens above the bar. The main window of T3 Code fills the
-# screen. Its other windows keep their size.
+# screen. Its other windows keep their size. type_text changes the keyboard map for letters
+# such as é or я. Openbox must not bind its shortcuts again each time, or clicks wait for it.
 sed -e 's|<name>Clearlooks</name>|<name>t3os</name>|' -e 's|<titleLayout>.*</titleLayout>|<titleLayout>LIMC</titleLayout>|' \
   -e 's|<name>sans</name>|<name>IBM Plex Sans Condensed Medium</name>|' -e 's|<size>[89]</size>|<size>11</size>|' \
   -e 's|<weight>bold</weight>|<weight>normal</weight>|' -e 's|<animateIconify>yes|<animateIconify>no|' \
   -e 's|<number>4</number>|<number>1</number>|' \
   -e 's|<file>menu.xml</file>|<file>/etc/xdg/t3os/openbox-menu.xml</file>|' \
+  -e 's|<keyboard>|<keyboard><rebindOnMappingNotify>no</rebindOnMappingNotify>|' \
   -e 's|</keyboard>|<keybind key="W-a"><action name="ShowMenu"><menu>root-menu</menu><position><x>0</x><y>-28</y></position></action></keybind></keyboard>|' \
   -e 's|</applications>|<application name="*t3code*" title="T3 Code*"><maximized>yes</maximized></application></applications>|' \
   /etc/xdg/openbox/rc.xml >/etc/xdg/t3os/openbox-rc.xml
@@ -41,11 +43,13 @@ mkdir -p /etc/claude-code /etc/codex
 ln -sfn /etc/t3os/AGENTS.md /etc/claude-code/CLAUDE.md
 python3 - <<'PY'
 import json
-manifest = open("/etc/t3os/AGENTS.md").read()
-open("/etc/codex/managed_config.toml", "w").write(
+manifest = open("/etc/t3os/AGENTS.md", encoding="utf-8").read()
+# TOML rejects a raw DEL, the one control character ensure_ascii=False leaves as-is.
+instructions = json.dumps(manifest, ensure_ascii=False).replace("\x7f", "\\u007f")
+open("/etc/codex/managed_config.toml", "w", encoding="utf-8").write(
     "# Written by t3os-desktop-setup from /etc/t3os/AGENTS.md. Applies to every\n"
     "# Codex session on this box, on top of ~/.codex/config.toml.\n"
-    f"developer_instructions = {json.dumps(manifest)}\n\n"
+    f"developer_instructions = {instructions}\n\n"
     "# A snapshot can restore the initial DISPLAY after BASH_ENV runs.\n"
     "[features]\nshell_snapshot = false\n\n"
     "[shell_environment_policy.set]\n"

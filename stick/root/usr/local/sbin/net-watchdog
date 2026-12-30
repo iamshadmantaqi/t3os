@@ -11,7 +11,7 @@ if { [ -n "$gw" ] && ping -c1 -W3 "$gw" >/dev/null 2>&1; } ||
   echo 0 >"$count_file"
   # NeedsLogin is a box built without a Tailscale key. NeedsMachineAuth waits for an
   # admin of the tailnet, and Stopped is `tailscale down`. A restart helps none of them.
-  tailscale status --json 2>/dev/null | grep -Eq '"BackendState": "(Running|NeedsLogin|NeedsMachineAuth|Stopped)"' ||
+  timeout 10 tailscale status --json 2>/dev/null | grep -Eq '"BackendState": "(Running|NeedsLogin|NeedsMachineAuth|Stopped)"' ||
     restart_tailscale
   exit 0
 fi

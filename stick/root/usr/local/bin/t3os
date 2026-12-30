@@ -155,21 +155,29 @@ def newest_copy(newest: Optional[Release]) -> Tuple[Copy, str]:
         path = newest.archive()
         current = installed if installed.release == newest else tarball(path)
         if current.release != newest:
-            CACHE.mkdir(parents=True, exist_ok=True)
             part = path.with_suffix(f".{os.getpid()}")
             status, body = curl(f"{RELEASES}/download/v{newest.version}/t3os.tar.gz", 20)
-            part.write_bytes(body if status == 200 else b"")
-            if tarball(part).release == newest:
-                part.replace(path)
-                current = tarball(path)
-            else:
-                part.unlink()
-                note = (f"The file of release {newest.version} did not download. " if status != 200 else
-                        f"The file of release {newest.version} does not match its VERSION, so it was not used. ")
+            note = f"The file of release {newest.version} did not download. "
+            if status == 200:
+                try:
+                    CACHE.mkdir(parents=True, exist_ok=True)
+                    part.write_bytes(body)
+                    if tarball(part).release == newest:
+                        part.replace(path)
+                        current = tarball(path)
+                    else:
+                        part.unlink()
+                        note = f"The file of release {newest.version} does not match its VERSION, so it was not used. "
+                except OSError as error:  # a full disk, or a sandbox that cannot write here
+                    with contextlib.suppress(OSError):
+                        part.unlink()
+                    note = f"The file of release {newest.version} could not be saved: {error.strerror}. "
         prune_guides(newest, keep_older=current.release != newest)
         if current.release == newest:
             return current, ""
-    saved = [copy for copy in map(tarball, CACHE.glob("t3os-*.tar.gz")) if copy.release]
+    # Check again: a withdrawn release stays in a cache that cannot be written.
+    saved = [copy for copy in map(tarball, CACHE.glob("t3os-*.tar.gz")) if copy.release
+             and (not newest or number(copy.release.version) < number(newest.version))]
     return max(saved + [installed], key=lambda copy: number(copy.release and copy.release.version)), note
 
 
@@ -598,7 +606,10 @@ def update(args: argparse.Namespace) -> None:
         line.update(done_line(now, start))
     append({**line, "by": agent()})
     if args.action != "start":  # an agent can die in the middle, and then the next session must hear about it
-        notice_state(told=time.time())
+        try:
+            notice_state(told=time.time())
+        except OSError as error:  # the record is saved, and a second try would find no open update
+            print(f"The update record is saved. Only the notice cache could not be written: {error}", file=sys.stderr)
     print(f"{test_note()}Recorded: {line['kind']}. This PC runs {label(line)}.")
     if args.action == "start":
         print(f"Update target: {newest.version} ({newest.commit}).")
