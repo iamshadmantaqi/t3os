@@ -557,7 +557,7 @@ def append(entry: dict) -> None:
         raise Stop(f"Could not write {HISTORY}: {done.stderr.decode(errors='replace').strip()}")
     title = subprocess.run([str(RELEASE_TEXT)], capture_output=True, text=True).stdout.strip() if RELEASE_TEXT.exists() else ""
     if title:  # the console login screen shows it
-        subprocess.run(["sudo", "-n", "sh", "-c", 'sed -i "s|^t3os .*|t3os $1|" /etc/issue && agetty --reload', "sh", title],
+        subprocess.run(["sudo", "-n", "sh", "-c", 'sed -i "s|^t3os .*|t3os $1|" /etc/issue.d/t3os.issue && agetty --reload', "sh", title],
                        capture_output=True)
 
 

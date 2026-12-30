@@ -130,11 +130,11 @@ class DiskGuardTests(unittest.TestCase):
 class ScreenTests(unittest.TestCase):
     """What screen.sh shows. It draws on a file here."""
 
-    def draw(self, *calls, log="", **more):
+    def draw(self, *calls, log="", disk="/dev/nvme0n1 (1T Disk)", **more):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "log").write_text(log)
-            (tmp / "disk").write_text("/dev/nvme0n1 (1T Disk)\n")
+            (tmp / "disk").write_text(disk + "\n")
             env = {"PATH": os.environ["PATH"], "TERMINAL": str(tmp / "tty"), "STATE": str(tmp), "LOG": str(tmp / "log"), **more}
             for call in calls:
                 subprocess.run(["sh", str(STICK / "screen.sh"), *call], env=env, check=True)
@@ -227,6 +227,13 @@ esac
         for calls in ([("step", str(n))] for n in range(1, 5)), ([("step", "1"), ("stop", "A", "T", long, long, "If " + long)],):
             for call in calls:
                 self.assertLessEqual(max(map(len, self.draw(*call).splitlines())), 80)
+        # The cut must not leave half of a letter, wherever it falls.
+        for model in ("Example NVMe SSD 1TB with Heat Sink", "é" * 60, "x" + "é" * 60):
+            for step in "234":
+                text = self.draw(("step", step), disk=f"/dev/nvme0n1 (931.5G {model})")
+                self.assertLessEqual(max(map(len, text.splitlines())), 80)
+                self.assertIn("Install Ubuntu on /dev/nvme0n1 (931.5G ", text)
+        self.assertIn("1TB with He...\n", self.draw(("step", "2"), disk="/dev/nvme0n1 (931.5G Example NVMe SSD 1TB with Heat Sink)"))
 
 
 class StageTests(unittest.TestCase):
@@ -476,15 +483,16 @@ wait $two
 
     def test_a_name_with_the_word_incomplete_does_not_make_the_ready_screen_yellow(self):
         console = (STICK / "root/usr/local/lib/t3os/console").read_text() \
-            .replace("/etc/issue", "issue").replace("/usr/local/lib/t3os/release", "echo test")
+            .replace("/etc/issue.d", "issue.d").replace("/usr/local/lib/t3os/release", "echo test")
         rest = "ssh sam@incomplete-box (no Tailscale key on the stick: local network only)"
         for status, title in (
                 (f"ready: {rest}", "42m  READY "),
+                ("ready: ssh sam@box (Tailscale not joined: invalid key)", "43m  READY, BUT SOMETHING IS MISSING "),
                 (f"incomplete, desktop failed (see /var/lib/t3os/desktop.log): {rest}", "43m  READY, BUT SOMETHING IS MISSING "),
                 (f"dev tools incomplete (see /var/lib/t3os/tools.log): {rest}", "43m  READY, BUT SOMETHING IS MISSING ")):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
                 subprocess.run(["bash", "-c", console, "console", status], cwd=tmp, check=True)
-                self.assertIn(title, Path(tmp, "issue").read_text())
+                self.assertIn(title, Path(tmp, "issue.d/t3os.issue").read_text())
 
     def test_the_ping_says_only_that_an_install_finished(self):
         text = (STICK / "root/usr/local/sbin/t3os-firstboot").read_text()
@@ -574,6 +582,41 @@ class DevToolsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         missing = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("  MISS")]
         self.assertEqual(missing, ["fnm", "yt-dlp"], result.stdout + result.stderr)
+
+    def test_half_of_an_installer_does_not_run(self):
+        stubs = dict.fromkeys("git gh delta lazygit tig rg fd jq btop tmux ffmpeg yt-dlp cloc tokei just hyperfine go npx ccusage".split(), "") | {
+            "uname": '[ "$1" = -s ] && echo Linux || echo x86_64',
+            # The first half of each installer already puts the program in its place.
+            "curl": """case "$*" in *fnm*) t=fnm ;; *bun*) t=bun ;; *vite*) t=vp ;; *pnpm*) t=pnpm ;; *) t=opencode ;; esac
+                echo "echo $t \\$* >>~/ran; echo >~/.local/bin/$t; chmod +x ~/.local/bin/$t"
+                exit $STATUS"""}
+        for status, code, ran in (("18", 1, ""), ("0", 0, "fnm --install-dir {}/.local/bin --skip-shell\nbun\nvp\npnpm\nopencode\n")):
+            with self.subTest(curl=status), tempfile.TemporaryDirectory() as tmp:
+                for name, text in stubs.items():
+                    Path(tmp, name).write_text(f"#!/bin/sh\n{text}\n")
+                    Path(tmp, name).chmod(0o755)
+                for name in ("bash", "cat", "chmod", "env", "mkdir", "mktemp", "rm", "sh"):
+                    Path(tmp, name).symlink_to(shutil.which(name))
+                Path(tmp, "ran").touch()
+                result = subprocess.run(["bash", str(STICK / "install-linux-user.sh")], text=True, capture_output=True,
+                                        env={"HOME": tmp, "PATH": tmp, "STATUS": status})
+                self.assertEqual(Path(tmp, "ran").read_text(), ran.format(tmp), result.stdout + result.stderr)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+
+    def test_half_of_an_installer_does_not_run_in_first_boot(self):
+        text = (STICK / "root/usr/local/sbin/t3os-firstboot").read_text()
+        tools = "try_tool_install() {" + text.split("\ntry_tool_install() {", 1)[1].split("\n# The agent screen:", 1)[0]
+        # as_user runs its commands in the same way, but as the user.
+        script = """as_user() { bash -c "set -o pipefail; $1"; }\none_apt() { :; }\nsleep() { :; }\n""" + tools + "\ntools"
+        for status, ran in (("18", ""), ("0", "https://vite.plus\nhttps://astral.sh/uv/install.sh\n")):
+            with self.subTest(curl=status), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "curl").write_text('#!/bin/sh\necho "echo $2 >>ran"\nexit $STATUS\n')
+                Path(tmp, "curl").chmod(0o755)
+                for name in ("bash", "sh"):
+                    Path(tmp, name).symlink_to(shutil.which(name))
+                Path(tmp, "ran").touch()
+                subprocess.run(["bash", "-c", script], cwd=tmp, env={"PATH": tmp, "STATUS": status}, capture_output=True)
+                self.assertEqual(Path(tmp, "ran").read_text(), ran)
 
     def test_a_failed_playwright_chromium_download_fails_verification(self):
         stubs = dict.fromkeys("git gh delta lazygit tig rg fd jq btop tmux fnm ffmpeg yt-dlp cloc tokei just curl hyperfine go vp pnpm opencode".split(), "") | {

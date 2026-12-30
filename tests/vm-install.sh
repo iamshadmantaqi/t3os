@@ -93,7 +93,7 @@ deadline=$((SECONDS + 5400))
 last=
 until [[ $(box 'systemctl show -p ConditionResult --value t3os-firstboot; test -e /var/lib/t3os/done && echo done' 2>/dev/null) == $'no\ndone' ]]; do
   kill -0 $vm 2>/dev/null || fail "the VM stopped"
-  now=$(box "sed -n 's/^  t3os: //p' /etc/issue" 2>/dev/null || true)
+  now=$(box "sed -n 's/^  t3os: //p' /etc/issue.d/t3os.issue" 2>/dev/null || true)
   [[ -z $now || $now == "$last" ]] || echo "$((SECONDS / 60)) min: $now"
   last=${now:-$last}
   ((SECONDS < deadline)) || fail "not ready after 90 minutes. Last status: $last"
@@ -115,7 +115,7 @@ box 'timeout 300 systemctl is-system-running --wait || systemctl --failed --no-l
 box 'journalctl -b all -o short-iso --no-pager; journalctl --user -b all --no-pager' >"$work/journal.log" || true
 
 echo "== status"
-box cat /etc/issue | tee "$work/issue"
+box cat /etc/issue.d/t3os.issue | tee "$work/issue"
 grep -q 't3os: ready: ' "$work/issue" || fail "first boot did not end with ready"
 
 echo "== version"

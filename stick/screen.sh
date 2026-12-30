@@ -19,7 +19,8 @@ off="${esc}[0m" bold="${esc}[1m" gray="${esc}[90m" green="${esc}[92m" pink="${es
 yellow_bar="${esc}[30;43m" red_bar="${esc}[97;41m" pink_bar="${esc}[97;45m"
 
 release=$("$here/root/usr/local/lib/t3os/release" "$here/history.jsonl" 2>/dev/null)
-disk=$(cat "$run/disk" 2>/dev/null)
+# Only ASCII, so that a byte is a column when `step` cuts a long name.
+disk=$(cat "$run/disk" 2>/dev/null | LC_ALL=C tr -cd ' -~')
 at=$(cat "$run/step" 2>/dev/null || echo 1)
 
 bar() { printf '%s\n' "$1$(printf '%-76s' "")$off" "$1$(printf '  %-74s' "$2")$off" "$1$(printf '%-76s' "")$off" ''; }
@@ -83,6 +84,8 @@ step)
     [ "$2" = 4 ] && bar "$pink_bar" "INSTALLED. IT RESTARTS NOW" || bar "$pink_bar" "INSTALLING"
     for name in "Check the disks" "Install Ubuntu${disk:+ on $disk}" "Add t3os" "Restart"; do
       i=$((i + 1))
+      # A line of more than 80 columns moves the line for `detail`.
+      [ ${#name} -le 70 ] || name="$(printf '%.67s' "$name")..."
       if [ $i -lt "$2" ]; then
         printf '  %s\n' "${gray}[done]  $name$off"
       elif [ $i = "$2" ]; then

@@ -206,7 +206,7 @@ Run this on the PC. SSH over Tailscale stops for a moment.
 new=my-pc
 sudo sed -i "s/^127\.0\.1\.1 .*/127.0.1.1 $new/" /etc/hosts
 sudo hostnamectl set-hostname "$new"
-sudo sed -i "s/^\(  t3os: .*ssh [^@]*@\)[^ ]*/\1$new/" /etc/issue
+sudo sed -i "s/^\(  t3os: .*ssh [^@]*@\)[^ ]*/\1$new/" /etc/issue.d/t3os.issue
 sudo tailscale set --hostname=
 sudo systemctl restart avahi-daemon tailscaled
 ```
