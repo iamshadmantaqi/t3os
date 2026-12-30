@@ -7,7 +7,9 @@ After=t3os-wm.service
 
 [Service]
 ExecStart=/usr/bin/python3 /usr/local/bin/t3os-space daemon
-Restart=on-failure
+# Not on-failure: a SIGTERM from another program counts as a clean end, and then no agent gets a
+# screen until somebody starts this again. `systemctl --user stop` still stops it.
+Restart=always
 RestartSec=5
 
 [Install]

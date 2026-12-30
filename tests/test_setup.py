@@ -526,6 +526,27 @@ tar() { :; }
                 self.assertIn(header, text)
                 self.assertIn(("\n  " if header else "\n") + new, text)
 
+    def test_desktop_restores_the_main_screen_after_each_viewer_resize(self):
+        setup = re.search(r"r '(systemctl --user daemon-reload[^']+)'", (STICK / "desktop.sh").read_text())[1]
+        # As Xvnc does after a viewer changed the size: the name 1440x900 is in use, but not on VNC-0.
+        # A mode of our own stays, and a second --addmode works.
+        mocks = r"""
+systemctl() { if [[ $2 == restart ]]; then echo restarted; fi; }
+xdpyinfo() { echo "  dimensions:    $size pixels (264x174 millimeters)"; }
+xrandr() {
+    case "$1" in
+        --newmode) [[ $2 != 1440x900 && $2 != "$ours" ]] && ours=$2 ;;
+        --addmode) [[ $2 == VNC-0 && $3 == "$ours" ]] ;;
+        --output) [[ $2 == VNC-0 && $4 == "$ours" ]] && echo restored ;;
+    esac
+}
+"""
+        for size, output in (("1000x660", ["restored", "restarted"] * 2), ("1440x900", ["restarted"] * 2)):
+            with self.subTest(size=size):
+                result = subprocess.run(["bash", "-c", mocks + setup + " &&\n" + setup], env={"size": size},
+                                        text=True, capture_output=True)
+                self.assertEqual((result.returncode, result.stdout.splitlines()), (0, output), result.stderr)
+
 
 class GitHubSetupTests(unittest.TestCase):
     def test_final_ssh_check_uses_the_authentication_message(self):
