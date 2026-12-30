@@ -532,6 +532,13 @@ class UpdateTests(CommandTests):
         self.assertEqual(len(self.server.asked), 1)
         self.assertIn("0.0.2 is out", self.notice(days=1))
 
+    def test_told_says_when_the_cache_cannot_be_written(self):
+        with mock.patch.object(t3os, "CACHE", Path("/dev/null/x")):  # fails for root too
+            code, out = self.run_command("update", "told")
+        self.assertEqual(code, 1, out)
+        self.assertIn("Could not save this, so new sessions can repeat the notice", out)
+        self.assertNotIn("Saved.", out)
+
     def test_notice_does_not_repeat_a_withdrawn_release(self):
         self.publish(NEW)
         self.assertIn("0.0.2 is out", self.notice())

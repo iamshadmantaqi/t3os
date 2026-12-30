@@ -575,7 +575,10 @@ def update(args: argparse.Namespace) -> None:
     if args.action == "show":
         return show_update(entries)
     if args.action == "told":
-        notice_state(told=time.time())
+        try:
+            notice_state(told=time.time())
+        except OSError as error:
+            raise Stop(f"Could not save this, so new sessions can repeat the notice: {error}")
         print("Saved. New sessions get no notice about updates for a day.")
         return
     if not entries:

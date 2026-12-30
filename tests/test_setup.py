@@ -352,6 +352,20 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(result.splitlines(), ["Café $5 $(touch executed)", "example", name])
             self.assertFalse(Path(stick, "executed").exists())
 
+            script = script.rpartition("\n")[0] + '\necho "${!1:-},${!2:-}"'
+            pairs = (("SSH_KEYS_FILE", "GITHUB_USER"), ("T3OS_HOSTNAME", "T3OS_HOSTNAME_PREFIX"),
+                     ("WIFI_PASS_FILE", "WIFI_PASS"), ("TS_AUTHKEY_FILE", "TS_AUTHKEY"))
+            for key, other in (*pairs, *(pair[::-1] for pair in pairs)):
+                value, winner = ("/dev/null" if name.endswith("_FILE") else "example" for name in (key, other))
+                Path(stick, "build.env").write_text(f"{key}={value}\n")
+                for env, expected in (({other: winner}, f",{winner}"), ({other: ""}, f"{value},")):
+                    with self.subTest(key=key, env=env):
+                        result = subprocess.check_output(
+                            ["bash", "-c", script, "build.sh", key, other], cwd=stick, text=True,
+                            env={"HOME": tmp, "T3OS_CONFIG": "build.env", "T3OS_USER": "example",
+                                 "T3OS_TIMEZONE": "UTC", **env})
+                        self.assertEqual(result.strip(), expected)
+
 
     def test_no_wifi_name_is_longer_than_32_bytes(self):
         code = (STICK / "build.sh").read_text().split("wifi.yaml\" <<'PY'\n")[1].split("\nPY\n")[0]

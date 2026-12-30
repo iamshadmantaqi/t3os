@@ -140,6 +140,8 @@ can use at most 6 GB of memory and 1 GB of swap for each screen.
   `SessionStart` hook for Claude Code. An explicit `DISPLAY` wins (for example
   from SSH or `xvfb-run`), except one inherited from an outer agent that started
   this one.
+- A job in tmux belongs to no agent (`/etc/tmux.conf`). It still gets the `DISPLAY` of the
+  shell that starts its tmux session, and then it ends with that screen.
 - Shells also get the variables of the T3 Code service, such as `T3CODE_HOME`. If an
   agent starts a test copy of T3 Code, that copy can use your real data.
 - Codex keeps one `desktop` process for each thread until its app server restarts. Each

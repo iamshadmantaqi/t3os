@@ -448,6 +448,25 @@ class SpaceDaemonTests(unittest.TestCase):
         self.assertIn("--property=ExitType=cgroup", app[:app.index("--")])
         self.assertNotIn("--property=ExitType=cgroup", own)
 
+    def test_the_window_manager_and_the_bar_stop_before_the_x_server(self):
+        in_space, run = load_space().in_space, self.mocks["subprocess"].run
+        in_space.__globals__["subprocess"] = self.mocks["subprocess"]
+        self.mocks["in_space"].side_effect = in_space
+        n = self.space.Spaces().create("Claude")
+        options = {}
+        for call in run.call_args_list:
+            argv = call.args[0]
+            if argv[0] == "systemd-run":
+                end = argv.index("--")
+                options[os.path.basename(argv[end + 1])] = argv[:end]
+        self.assertEqual(set(options), {"Xvnc", "openbox", "panel"})
+        x_units = [arg.split("=", 1)[1] for arg in options["Xvnc"] if arg.startswith("--unit=")]
+        self.assertEqual(len(x_units), 1)
+        self.assertRegex(x_units[0], rf"^t3os-space-{n}-x-[0-9a-f]{{8}}\.service$")
+        # systemd stops units in the reverse order of After=.
+        for client in ("openbox", "panel"):
+            self.assertIn(f"--property=After={x_units[0]}", options[client])
+
     def test_a_screen_waits_for_its_session_and_for_no_other(self):
         space, spaces, killed, shell = self.space, self.space.SPACES, set(), self.by_key / "login"
         space.x_runs = lambda n: n not in killed
@@ -929,14 +948,16 @@ class SilentViewerTests(unittest.TestCase):
         conn.sendall(result.to_bytes(4, "big"))
         return conn
 
-    def test_it_logs_in_shares_the_screen_and_never_asks_for_a_picture(self):
+    def test_it_shares_the_screen_accepts_resizes_and_never_asks_for_a_picture(self):
         viewer = self.start()
         conn = self.log_in(0)
-        self.assertEqual(conn.recv(1), b"\x01")
-        conn.sendall(bytes(24) + b"\x02")  # the size and name of the screen, then a bell
-        conn.settimeout(0.3)
-        with self.assertRaises(TimeoutError):
-            conn.recv(1)
+        with conn.makefile("rb") as client:
+            self.assertEqual(client.read(1), b"\x01")
+            conn.sendall(bytes(24) + b"\x02")  # the size and name of the screen, then a bell
+            self.assertEqual(client.read(8), bytes.fromhex("02000001ffffff21"))  # SetEncodings: DesktopSize
+            conn.settimeout(0.3)
+            with self.assertRaises(TimeoutError):
+                client.read(1)
         conn.close()
         viewer.join(10)
         self.assertFalse(viewer.is_alive())
