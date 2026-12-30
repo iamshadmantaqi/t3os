@@ -124,6 +124,21 @@ class StampTests(unittest.TestCase):
             file.write("# edited\n")
         self.assertTrue(self.build(tree)[0]["modified"])
 
+    def test_removing_a_release_file_marks_the_build_modified(self):
+        tree = self.unpack()
+        rel = "stick/root/etc/gtk-3.0/settings.ini"
+        saved = self.tmp / "saved"
+        (tree / rel).rename(saved)
+        line, iso, out = self.build(tree)
+        self.assertTrue(line["modified"])
+        self.assertTrue(iso.endswith("-modified.iso"), iso)
+        self.assertIn(rel, out)
+        stamp = tree / "stick/.cache/stage/t3os/root/usr/local/share/t3os/guide/VERSION"
+        self.assertFalse(stamp.exists())
+        saved.rename(tree / rel)
+        self.assertFalse(self.build(tree)[0]["modified"])
+        self.assertTrue(stamp.is_file())
+
     def test_finder_metadata_does_not_mark_a_release_or_clone_modified(self):
         tree = self.unpack()
         for rel in ("stick/.DS_Store", "stick/root/.DS_Store", "docs/.DS_Store"):

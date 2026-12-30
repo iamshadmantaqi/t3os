@@ -47,6 +47,7 @@ COPYFILE_DISABLE=1 tar -C "$here/root" -cf - \
   usr/local/lib/t3os/panel usr/local/lib/t3os/release usr/local/bin/google-chrome \
   usr/local/share/t3os usr/local/share/fonts/t3os usr/local/share/themes/t3os \
   etc/gtk-3.0/settings.ini etc/gtk-4.0/settings.ini usr/share/glib-2.0/schemas/90_t3os.gschema.override \
+  usr/local/share/dbus-1/services/org.freedesktop.portal.Desktop.service \
   usr/local/share/applications etc/xdg/t3os/openbox-menu.xml \
   etc/systemd/user/t3os-space-.slice.d/90-limit.conf usr/local/bin/t3os-space \
   etc/systemd/user/t3os-spaced.service \
@@ -85,7 +86,9 @@ if [[ -n ${2:-} ]]; then r "cat >~/.config/t3os/color" <<<"$2"; fi
 # its own name, because after a viewer changed the size, Xvnc has no mode 1440x900 on VNC-0 but
 # refuses a new one with that name. --newmode fails when an earlier run made ours. That is fine.
 # The X server is up here, because t3os-wm waits for it.
+# The reload of dbus makes it read the portal file. It keeps all connections.
 r 'systemctl --user daemon-reload &&
+   if systemctl --user -q is-active dbus; then systemctl --user reload dbus; fi &&
    if systemctl --user show-environment | grep -Fxq "DISPLAY=:99"; then
      systemctl --user unset-environment DISPLAY
    fi &&
@@ -95,7 +98,12 @@ r 'systemctl --user daemon-reload &&
      { xrandr --newmode t3os-1440x900 0 1440 1440 1440 1440 900 900 900 900 2>/dev/null
        xrandr --addmode VNC-0 t3os-1440x900 && xrandr --output VNC-0 --mode t3os-1440x900; }; } &&
    systemctl --user restart t3os-wm t3os-panel t3os-spaced'
-r 'tailscale serve --bg --tcp 5999 tcp://localhost:5999 >/dev/null' ||
+# Tailscale would replace a forward that the user made on this port.
+r 'forwards=$(tailscale serve status --json) || exit
+   if ! grep -q "\"5999\":" <<<"$forwards"; then
+     tailscale serve --bg --tcp 5999 tcp://localhost:5999 >/dev/null
+   elif ! grep -A1 "\"5999\":" <<<"$forwards" | grep -q "\"localhost:5999\""; then
+     echo "VNC not shared: this box already forwards port 5999 to something else"; fi' ||
   echo "VNC not shared yet: the box is not on the tailnet"
 # Re-added every run, so boxes that ran it from the old /opt/t3os/desktop-mcp
 # venv move to the system python3. Running sessions keep their old server.
@@ -104,21 +112,28 @@ r 'bash -lc "claude mcp remove --scope user desktop >/dev/null 2>&1; claude mcp 
 # desktop calls failed. The tools only touch the session's own screen, so
 # approve them without asking.
 r 'python3 -' <<'PY'
-import re
+import re, sys, tomllib
 from pathlib import Path
 p = Path.home() / ".codex/config.toml"
 p.parent.mkdir(exist_ok=True)
-s = p.read_text() if p.exists() else ""
-head = "[mcp_servers.desktop]\n"
+old = p.read_text() if p.exists() else ""
+s = old.rstrip("\n") + "\n"
+# TOML also reads [mcp_servers . "desktop"] as this table. Write the plain name, which the doctor looks for too.
+s = re.sub(r"""^([ \t]*)\[[ \t]*(["']?)mcp_servers\2[ \t]*\.[ \t]*(["']?)desktop\3[ \t]*\]""", r"\1[mcp_servers.desktop]", s, flags=re.M)
 # The header can have spaces before it and a comment after it. A second table makes the file unreadable for Codex.
-if found := re.search(r"^[ \t]*\[mcp_servers\.desktop\][ \t]*(#.*)?\n", s, re.M):
-    head = found.group()
-else:
-    s = s.rstrip("\n") + "\n\n" + head + 'command = "/usr/bin/python3"\n' \
-        'args = ["/usr/local/lib/t3os/desktop_mcp.py"]\n'
+header = re.compile(r"^[ \t]*\[mcp_servers\.desktop\][ \t]*(#.*)?\n", re.M)
+if not header.search(s):
+    s += '\n[mcp_servers.desktop]\ncommand = "/usr/bin/python3"\nargs = ["/usr/local/lib/t3os/desktop_mcp.py"]\n'
 s = re.sub(r'^([ \t]*)command = "/opt/t3os/desktop-mcp/bin/python"', r'\1command = "/usr/bin/python3"', s, flags=re.M)
-if "default_tools_approval_mode" not in s.split(head, 1)[1].split("\n[", 1)[0]:
-    s = s.replace(head, head + 'default_tools_approval_mode = "approve"\n', 1)
+if "default_tools_approval_mode" not in tomllib.loads(s)["mcp_servers"]["desktop"]:
+    s = header.sub(lambda found: found[0] + 'default_tools_approval_mode = "approve"\n', s, count=1)
+def split(text):
+    config = tomllib.loads(text)
+    servers = config.pop("mcp_servers", {})
+    return servers.pop("desktop", {}), servers, config
+# A header in a long text can mislead the lines above. So save only if no other setting changed.
+if split(s)[1:] != split(old)[1:] or "default_tools_approval_mode" not in split(s)[0]:
+    sys.exit(f'{p} is unusual, so it stays as it is. Add default_tools_approval_mode = "approve" to its desktop server')
 p.write_text(s)
 PY
 
