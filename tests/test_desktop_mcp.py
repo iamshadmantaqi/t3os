@@ -276,6 +276,52 @@ class DesktopMcpTests(unittest.TestCase):
             server.type_text("\u00e9" * 101)
         self.assertEqual(steps[-3:], ["xdotool", server.KEYS_WAIT, "xmodmap"])
 
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_a_text_never_goes_on_on_a_new_screen(self):
+        # The new screen can have the same number. An "é" also changes the keyboard map.
+        for text in ("x" * 101 + "\n", "ls\n", "é" * 101 + "\n"):
+            with self.subTest(text=text[:3]):
+                server, sent, ends = load_server(), [], []
+                server.SHARED_DISPLAY, server.KEYS_WAIT = None, 0
+
+                def daemon(msg):
+                    ours, end = socket.socketpair()
+                    ends.append(end)
+                    server.space.update(conn=ours, io=ours.makefile())
+                    return {"n": 1, "display": ":101", "port": 5911}
+
+                def run(args, **options):
+                    sent.append((len(ends), args[0]))
+                    if args[:2] == ("xdotool", "type"):
+                        ends[0].close()  # the screen dies after the first part
+                    return subprocess.CompletedProcess(args, 0, b"keycode   8 =\n", b"")
+
+                with mock.patch.object(server, "daemon", daemon), mock.patch.object(server, "answers", return_value=True), \
+                        mock.patch.object(subprocess, "run", run):
+                    with self.assertRaisesRegex(RuntimeError, "The screen was replaced"):
+                        server.type_text(text)
+                    self.assertEqual({screen for screen, _ in sent}, {1})
+                    self.assertEqual([name for _, name in sent].count("xdotool"), 1)
+                    self.assertIn("Your old screen is gone", server.key("Return"))  # the next call uses the new one
+                    self.assertEqual(sent[-1], (2, "xdotool"))
+                for name in ("io", "conn"):
+                    server.space[name].close()
+                ends[-1].close()
+
+    def test_a_stopped_agent_does_not_press_the_key_or_click_that_waited(self):
+        for tool, args in (("key", ("Return",)), ("click", (10, 20)), ("type_text", ("é",))):
+            with self.subTest(tool=tool):
+                server = load_server()
+                server.SHARED_DISPLAY, server.KEYS_WAIT, server.calling.id = None, 0, 7
+                server.cancelled.add(7)
+                with mock.patch.object(server, "run", return_value=b"keycode   8 =\n") as run:
+                    with self.assertRaisesRegex(RuntimeError, "Stopped"):
+                        getattr(server, tool)(*args)
+                    run.assert_not_called()
+                    server.calling.id = 8
+                    getattr(server, tool)(*args)
+                    run.assert_called()
+
     def test_a_line_break_types_a_return_key(self):
         server = load_server()
         typed = []

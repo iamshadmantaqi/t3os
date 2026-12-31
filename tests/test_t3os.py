@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -291,6 +292,25 @@ class FeedbackTests(CommandTests):
         self.assertEqual((code, len(self.server.posted)), (1, 1), out)
         self.assertEqual(self.draft()[0], 1, "the same report again")
 
+    def test_a_slow_doctor_does_not_change_a_report_that_another_agent_showed_or_sent(self):
+        for sent in (False, True):
+            def slow_doctor():
+                """In this time, another agent makes the same draft, and maybe sends it."""
+                with mock.patch.object(t3os, "failed_checks", return_value=["screen.browser"]):
+                    _, _, [name] = self.draft(f"sent {sent}")
+                if sent:
+                    self.assertEqual(self.run_command("feedback", "send", name, "--shown")[0], 0)
+                before.append((t3os.DRAFTS / f"{name}.json").read_bytes())
+                return ["boot.kernel"]
+
+            before = []
+            with self.subTest(sent=sent), mock.patch.object(t3os, "failed_checks", side_effect=slow_doctor):
+                code, out, [name] = self.draft(f"sent {sent}")
+                self.assertEqual((t3os.DRAFTS / f"{name}.json").read_bytes(), before[0])
+                self.assertEqual(code, int(sent), out)
+                self.assertIn("was sent on" if sent else "Failed checks: screen.browser", out)
+                (t3os.DRAFTS / f"{name}.json").unlink()
+
     def test_a_failed_send_keeps_the_draft_and_gives_the_link(self):
         _, _, [name] = self.draft()
         real = t3os.datetime
@@ -320,6 +340,13 @@ class FeedbackTests(CommandTests):
         for private in (host, "Attic Net", "correct", "horse", "192.0.2.7", "octocat", "example.com", secret, "aa:bb"):
             self.assertNotIn(private, both)
         self.assertIn("/etc/t3os/wifi.yaml", both)
+
+    def test_a_wifi_name_with_a_special_space_is_masked(self):
+        wifi = mock.Mock(stdout='"Sam’s\u00a0iPhone": {password: "x"}')
+        with mock.patch.object(t3os.subprocess, "run", return_value=wifi):
+            clean = t3os.masker()
+        for text in ("Sam’s\u00a0iPhone", t3os.tidy("Sam’s\u00a0iPhone"), r"Sam\xe2\x80\x99s\xc2\xa0iPhone"):
+            self.assertEqual(clean(f"ssid={text}"), "ssid=[redacted]")
 
     def test_drop_deletes_and_long_text_is_refused(self):
         _, _, [name] = self.draft()
@@ -478,6 +505,22 @@ class UpdateTests(CommandTests):
         self.assertEqual(self.run_command("update", "stopped", "half done")[0], 0)
         self.assertEqual((self.lines()[-1]["version"], self.lines()[-1]["why"]), ("0.0.1", "half done"))
 
+    def test_update_names_each_update_that_did_not_finish(self):
+        self.publish(NEW)
+        self.run_command("update", "start")
+        self.run_command("update", "stopped", "private notes")
+        self.publish(NEXT)
+        self.run_command("update", "declined", NEXT.version)
+        for tried in ([NEW.version], [NEW.version, NEXT.version]):
+            _, out = self.run_command("update")
+            self.assertEqual(re.findall(r"^UNFINISHED UPDATE to (\S+) ", out, re.M), tried)
+            self.assertIn(str(self.history), out)
+            self.assertNotIn("private notes", out)
+            self.assertIn(f"OLD={OLD.commit}", out)
+            self.run_command("update", "start")
+        self.run_command("update", "done", stdin='{"applied": []}')
+        self.assertNotIn("UNFINISHED", self.run_command("update")[1])
+
     def notice(self, days=0):
         with mock.patch.object(t3os.time, "time", return_value=time.time() + days * 86400 + 1):
             code, out = self.run_command("update", "--notice")
@@ -608,6 +651,34 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(clean("sk-" + "a1b2c3d4e5f6"), "[redacted]")
         self.assertEqual(clean("'/home/octocat/Code/secret/a.py' and ~/.t3/worktrees/secret/x, ~/.t3/userdata"),
                          "'~/Code/[redacted]' and ~/.t3/worktrees/[redacted], ~/.t3/userdata")
+        self.assertEqual(clean("/home/octocat/.t3/projects/shop/a.ts:3 ~/.t3/scratch/2026-12-30-my-tax-1a/x.py ~/.t3/runtime/a.log"),
+                         "~/.t3/projects/[redacted]:3 ~/.t3/scratch/[redacted] ~/.t3/runtime/a.log")
+
+    def test_mask_hides_the_user_in_the_name_of_a_mount(self):
+        for user, unit in (("octocat", "octocat"), ("ann-smith", r"ann\x2dsmith"), ("ann_s", "ann_s")):
+            clean = doctor.masker("box", {"attic"}, user)
+            self.assertEqual(clean(f"home-{unit}-.t3-userdata.mount: failed, home-{unit}.mount/start"),
+                             "home-USER-.t3-userdata.mount: failed, home-USER.mount/start")
+        plain = "home.mount var-lib-t3.mount home-octocats-x.mount the user-home-page"
+        self.assertEqual(doctor.masker("box", {"attic"}, "octocat")(plain), plain)
+
+    def test_mask_hides_a_name_that_a_wifi_tool_escaped(self):
+        clean = doctor.masker("box", {"attic"}, "octocat", ["Sam’s iPhone", 'Zoë "5G" \\o/ 🎉'])
+        for text in ("Sam’s iPhone", r"Sam\xe2\x80\x99s iPhone", 'Zoë "5G" \\o/ 🎉',
+                     r"Zo\xc3\xab \"5G\" \\o/ \xf0\x9f\x8e\x89", r'Zo\xc3\xab "5G" \x5co/ \xf0\x9f\x8e\x89'):
+            self.assertEqual(clean(f"ssid={text}\nSSID: '{text}' ok"), "ssid=[redacted]\nSSID: '[redacted]' ok")
+        plain = r"Sam\xe2\x80\x99s phone"
+        self.assertEqual(clean(plain), plain)
+        clean = doctor.masker("box", {"attic"}, "octocat", [" Sam’s net "])
+        self.assertEqual(clean(r"SSID: \x20Sam\xe2\x80\x99s net\x20"), "SSID: [redacted]")
+        self.assertEqual(doctor.masker("box", {"attic"}, "octocat", ["Aé", "ok"])(r"Aé A\xc3\xa9 ok"), "[redacted] [redacted] ok")
+
+    def test_mask_hides_projects_also_when_a_wifi_has_the_name_of_a_folder(self):
+        paths = "/home/octocat/Code/shop/a.py ~/.t3/scratch/my-tax/x '/home/octocat/.t3/projects/shop' /Users/octocat/src/shop"
+        for wifi in ("home", "Users", "octocat", "Code", "src", "projects", "scratch", ".t3", "~"):
+            for text in (wifi, wifi + " "):  # as `t3os feedback` gives it
+                out = doctor.masker("box", {"attic"}, "octocat", [text, text.strip()])(paths)
+                self.assertNotRegex(out, "shop|my-tax|octocat", wifi)
 
     def test_mask_hides_the_folder_names_of_claude_code(self):
         clean = doctor.masker("box", {"attic"}, "octocat")

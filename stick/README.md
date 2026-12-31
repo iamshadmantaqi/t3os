@@ -113,11 +113,11 @@ The installer uses one disk.
 | Mount | Contents | Size |
 |---|---|---|
 | `/` | Ubuntu and `/tmp` | Up to 100 GiB, ext4 |
-| Swap | More room when memory is full | 32 GiB or the size of the RAM, whichever is larger, but at most an eighth of the disk |
+| Swap | More room when memory is full | 32 GiB or the size of the RAM, whichever is larger, but at most an eighth of the disk. On a disk of 128 or 256 GB, the file `/swap.img` |
 | `/var/lib/t3` | `~/.t3/userdata` and `~/.t3/runtime` | A quarter of the rest, from 32 to 128 GiB, XFS |
 | `/home` | Projects, worktrees, caches and agent data | Everything else, XFS |
 
-- `/home` gets about 44 GB on a 128 GB disk, 74 GB on 256 GB, and 248 GB on 500 GB.
+- `/home` gets about 58 GB on a 128 GB disk, 102 GB on 256 GB, and 248 GB on 500 GB.
 - T3 Code's database has its own volume, so a full `/home` cannot stop it. With
   less than 64 GiB left after swap, it stays on `/home`.
 - Everything else is on one mount, because hard links do not work across mounts.

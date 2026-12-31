@@ -6,6 +6,8 @@ Wants=t3os-display.service
 After=t3os-display.service
 
 [Service]
+# See t3os-display.service.
+ExecCondition=/bin/sh -c 'u=$$(sed -n s/^T3OS_USER=//p /etc/t3os/settings); [ "$$u" = %u ] || ! id "$$u" >/dev/null 2>&1'
 Environment=DISPLAY=:99
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 200); do [ -S /tmp/.X11-unix/X99 ] && exit 0; sleep 0.2; done; exit 1'
 ExecStart=/usr/bin/openbox --config-file /etc/xdg/t3os/openbox-rc.xml

@@ -561,7 +561,8 @@ def own_dir() -> None:
     except FileNotFoundError:
         sys.exit(f"no {DIR}: the screen service is not running")
     if not S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        sys.exit(f"{DIR} does not belong to this user. Remove it: sudo rm -rf {DIR}")
+        sys.exit(f"{DIR} does not belong to this user. The open screens of user ID {st.st_uid} can be in it. "
+                 "Ask before you delete it")
 
 
 def daemon() -> None:

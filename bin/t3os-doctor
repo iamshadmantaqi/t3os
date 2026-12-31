@@ -1418,26 +1418,40 @@ def masker(box: str, names, user: str, private=()) -> Callable[[str], str]:
     def word(text: str) -> str:
         return rf"(?<![\w-]){re.escape(text)}(?![\w-])"
 
+    def forms(text: str) -> List[str]:
+        """The text, and how wpa_supplicant and iw print it: é is \\xc3\\xa9 there."""
+        def ascii_only(value: str) -> str:
+            return "".join(c if " " <= c <= "~" else "".join(r"\x%02x" % byte for byte in c.encode()) for c in value)
+
+        return [text, ascii_only(text.replace("\\", r"\\").replace('"', r'\"')),
+                re.sub("^ | $", r"\\x20", ascii_only(text.replace("\\", r"\x5c")))]
+
     # The longest first everywhere, or a short text that is part of a longer one leaves the rest of it.
-    rules = [(word(text), "[redacted]") for text in sorted(private, key=len, reverse=True) if len(text) > 2 and text != user]
+    private = {form for text in private if text != user for form in forms(text) if len(form.encode()) > 2}
+    # But the home folder first: the rules for projects need the ~, and a Wi-Fi can be called "home".
+    rules = [(r"/(?:home|Users)/[^/\s'\",;]+", "~")]
+    rules += [(word(text), "[redacted]") for text in sorted(private, key=len, reverse=True)]
     rules += [  # T3 Code's rules for secrets (apps/server/src/feedback/scrubFeedback.ts)
         (r"\b[a-zA-Z][\w+.-]*://[^\s/@]+@\S+", "[redacted]"),
         (r"\b(?:sk-|sk_live_|pk_live_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|npm_|hf_|AIza|AKIA|ASIA"
          r"|tskey-)[\w-]{8,}", "[redacted]"),
         (r"\beyJ[\w-]+\.[\w-]+\.[\w-]+", "[redacted]")]
-    rules += [(r"[\w.-]+\.ts\.net", box + ".TAILNET"), (r"/(?:home|Users)/[^/\s'\",;]+", "~"),
+    rules += [(r"[\w.-]+\.ts\.net", box + ".TAILNET"),
               (r"[\w.+-]+@[\w.-]+", f"USER@{box}"), (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "IP"),
               (_HEX_AND_COLONS, mask_ipv6),
               (r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b", "MAC"),
               (r"\b(en|wl|ww)x[0-9a-f]{12}\b", r"\1xMAC")]  # names that systemd makes from the MAC
-    # The name of a project is private too.
-    rules.append((rf"(~/(?:{'|'.join(CODE_ROOTS)}|\.t3/worktrees))/[^\s'\",;:)]+", r"\1/[redacted]"))
+    # The name of a project is private too. The folder before it is hidden already when a Wi-Fi has the same name.
+    rules.append((rf"(~/(?:{'|'.join(CODE_ROOTS)}|\[redacted\]|\.t3/(?:worktrees|projects|scratch|\[redacted\])))/[^\s'\",;:)]+", r"\1/[redacted]"))
     # Claude Code names a folder after the whole path of a project: /tmp/claude-1000/-home-ann-Code-shop
     rules.append((r"(?<![\w-])(-(?:home|Users)-)[\w-]+", r"\1[redacted]"))
     # With the domain behind it: a log can have the full name when the PC knows only the short one.
     rules += [(rf"(?i)(?<![\w-]){re.escape(name)}(?:\.[\w-]+)*(?![\w-])", box)
               for name in sorted(set(names) - {"", "local", "localhost", "t3os"}, key=len, reverse=True)]
     if user:
+        # systemd names a mount after its path: home-ann-.t3-userdata.mount
+        in_unit = re.escape(user.replace("-", r"\x2d"))
+        rules.append((rf"(?i)(?<![\w-])home-{in_unit}(?=[-.])", "home-USER"))
         rules.append(("(?i)" + word(user), "USER"))
 
     def random(match: "re.Match[str]") -> str:  # a key, a hash or an ID, not a long name

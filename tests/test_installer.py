@@ -27,6 +27,9 @@ lsblk() {
         *) exit 2 ;;
     esac
 }
+stat() { echo "${room:-1000 1000000}"; }  # total and free bytes of the firmware
+mountpoint() { [ -n "$room" ]; }
+mount() { [ "$*" = "-o remount,ro /sys/firmware/efi/efivars" ] && [ "$room" != "262044 1" ] && : >"$sys/read-only"; }
 wipefs() {
     case "$5 $layout" in
         "/dev/$full unreadable") return 1 ;;
@@ -42,7 +45,7 @@ USB_SSD = "sdd disk 2000000000000 0 usb"
 
 
 class DiskGuardTests(unittest.TestCase):
-    def install(self, *disks, flag="t3os.auto", full="", layout="partitions", boot="8:1", stick=STICK_DISK):
+    def install(self, *disks, flag="t3os.auto", full="", layout="partitions", boot="8:1", stick=STICK_DISK, room=""):
         """The disk that early.sh gives to the installer, or its message when it stops."""
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp, "autoinstall.yaml")
@@ -62,14 +65,22 @@ class DiskGuardTests(unittest.TestCase):
             result = subprocess.run(
                 ["sh", "-c", PROBES + GUARD], input=f"autoinstall {flag} ---\n", text=True, capture_output=True,
                 env={"disks": "\n".join((stick, *disks)), "full": full, "layout": layout, "boot": boot,
-                     "answers": str(config), "sys": tmp, "PATH": os.environ["PATH"]})
+                     "answers": str(config), "sys": tmp, "room": room, "PATH": os.environ["PATH"]})
             before, after = (path.read_text() for path in (STICK / "autoinstall.yaml", config))
             if result.returncode:
                 self.assertEqual(after, before, "stopped, but the installer has a disk")
                 return result.stderr
             disk = result.stdout.split("installing on /dev/")[1].split()[0]
-            self.assertEqual(after, before.replace("@DISK@", f"/dev/{disk}"))
-            return disk
+            self.assertEqual(after.replace("nvram: false", "nvram: true"), before.replace("@DISK@", f"/dev/{disk}"))
+            self.assertEqual("update_nvram: false" in after, Path(tmp, "read-only").exists())
+            return disk + " without a boot entry" * ("update_nvram: true" not in after)
+
+    def test_a_full_firmware_does_not_stop_the_install_after_the_erase(self):
+        for room in ("262044 196328", "262044 4096", "0 0"):  # the last one does not say what is free
+            self.assertEqual(self.install(NVME, room=room), "nvme0n1")
+        for room in ("262044 4095", "131072 0"):
+            self.assertEqual(self.install(NVME, room=room), "nvme0n1 without a boot entry")
+        self.assertIn("NO-BOOT-ENTRY", self.install(NVME, room="262044 1"))  # cannot be read-only
 
     def test_unattended_install_requires_blank_disks(self):
         self.assertEqual(self.install(NVME), "nvme0n1")
@@ -276,7 +287,7 @@ class StageTests(unittest.TestCase):
 class StorageTests(unittest.TestCase):
     """Exercise first-boot allocation with a simulated volume group after swap."""
 
-    def allocate(self, free, existing=""):
+    def allocate(self, free, existing="", in_root=0):
         script = r"""
 set -euo pipefail
 . "$1"
@@ -295,7 +306,7 @@ make_data_volumes
 """
         result = subprocess.run(
             ["bash", "-c", script, "storage", STICK / "root/usr/local/lib/t3os/storage.sh"],
-            env={"remaining": str(free), "existing": existing}, text=True, capture_output=True,
+            env={"remaining": str(free), "existing": existing, "in_root": str(in_root)}, text=True, capture_output=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.splitlines()
@@ -313,24 +324,35 @@ make_data_volumes
     def test_small_disk_has_one_volume(self):
         self.assertEqual(self.allocate(63), [self.HOME])
 
-    def test_swap_is_at_most_an_eighth_of_the_disk(self):
+    def test_a_swap_file_does_not_change_which_disks_get_a_volume_for_t3(self):
+        self.assertEqual(self.allocate(84, in_root=20), ["-y -n t3 -L 32g ubuntu-vg-1", self.HOME])
+        self.assertEqual(self.allocate(83, in_root=20), [self.HOME])
+
+    def test_swap_is_at_most_an_eighth_of_the_disk_and_on_a_small_one_a_file(self):
         script = r"""
 . "$1"
 PATH=/nonexistent
 vg=ubuntu-vg-1
 vg_gib() { echo "$group_gib"; }
+root_gib() { echo "$((group_gib < 200 ? group_gib / 2 : 100))"; }
 awk() { echo "$ram_gib"; }
 lvs() { return 1; }
 lvcreate() { echo "$@"; }
-blkid() { echo swap; }
+blkid() { [[ $* == *swap.img ]] || echo swap; }
+fallocate() { echo "$@"; }
+chmod() { :; }
+mkswap() { :; }
 make_swap
+echo "$swap"
 """
-        for disk, ram, size in ((61, 8, 7), (126, 8, 15), (500, 16, 32), (500, 64, 62), (1800, 64, 64)):
+        for disk, ram, size, file in ((61, 8, 7, False), (126, 8, 15, True), (235, 64, 29, True), (500, 16, 32, False),
+                                      (500, 64, 62, False), (1800, 64, 64, False)):
             with self.subTest(disk=disk, ram=ram):
                 result = subprocess.run(
                     ["bash", "-c", script, "storage", STICK / "root/usr/local/lib/t3os/storage.sh"],
                     env={"group_gib": str(disk), "ram_gib": str(ram)}, text=True, capture_output=True)
-                self.assertEqual(result.stdout, f"-y -n swap -L {size}g ubuntu-vg-1\n", result.stderr)
+                self.assertEqual(result.stdout, f"-l {size}g /swap.img\n/swap.img\n" if file else
+                                 f"-y -n swap -L {size}g ubuntu-vg-1\n/dev/ubuntu-vg-1/swap\n", result.stderr)
 
 
 class FirstBootTests(unittest.TestCase):

@@ -7,6 +7,9 @@
 Description=Agent screen (Xvnc :99)
 
 [Service]
+# Only for the account that t3os was installed for. Each account that logs in gets this unit, and
+# there is one :99, one port and one folder. So in a second account it failed again and again.
+ExecCondition=/bin/sh -c 'u=$$(sed -n s/^T3OS_USER=//p /etc/t3os/settings); [ "$$u" = %u ] || ! id "$$u" >/dev/null 2>&1'
 # At boot the GPU driver can still be loading, so wait up to 30 s for its
 # render node (one mini PC started in software rendering without this).
 # Do not wait when the PC has no graphics chip, or only one that never gets a render node:

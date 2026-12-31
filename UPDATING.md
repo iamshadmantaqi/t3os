@@ -13,9 +13,12 @@ release (NEW), and the commands that put both in a Git checkout.
   release is not a yes: tell the user in a few lines what changes, and what closes or
   needs a restart. Run `t3os update told`, so that other sessions do not repeat it, and
   wait for the answer. If they say no, run `t3os update declined <version>` and stop.
-- **Look for an interrupted update.** `t3os info` shows a start with no end. Ask the
-  user if another agent still works on it. If not, continue it: a file that already
-  matches NEW is done. Trust the order of the history, not its times.
+- **Look for an unfinished update.** In `/var/lib/t3os/history.jsonl`, that is each
+  `update-started` after the last `install` or `updated`. An `update-stopped` ends the last
+  start before it, and its `why` says what is done and what is left. For each start with no
+  end, ask the user if another agent still works on it. If so, wait until it is done, and
+  start again here. Then continue: a file that already matches NEW is done. Trust the order
+  of the history, not its times.
 - **Check the checkout.** The commit of the release tag must be NEW. If it is not, stop
   and tell the user. If it is, run `git checkout --no-overwrite-ignore --detach <NEW>` in the
   checkout. Until then, its files are those of the last update, or of `main` in a new clone.
@@ -23,7 +26,8 @@ release (NEW), and the commands that put both in a Git checkout.
   and `git status --porcelain` must print nothing. If it prints a file, somebody changed the
   checkout: stop and tell the user.
 - **Read.** In `CHANGELOG.md`, read each release after the one on this PC, oldest first.
-  Then read `git diff OLD NEW -- stick bin`.
+  Then read `git diff OLD NEW -- stick bin`. For each unfinished update, read
+  `git diff TRIED NEW -- stick bin` too. TRIED is the `target.commit` of its start.
 
 ## 2. Compare each changed file
 
@@ -38,8 +42,11 @@ release (NEW), and the commands that put both in a Git checkout.
 | Missing, and not in OLD | It is new. Install it |
 | Gone in NEW | Delete it if it is the same as OLD. Otherwise ask |
 
+A file that is the same as TRIED came from the unfinished update. Treat it as "Same as OLD".
+If somebody changed it after that, use TRIED as OLD for it.
+
 A service or timer that somebody turned off is also a local change. Leave it off. Do not
-touch files that the release did not change.
+touch files that are in none of these diffs.
 
 Outside `stick/root`, only `bin/t3os-doctor` (`/usr/local/bin/t3os-doctor`) and
 `stick/install-linux-user.sh` (`/usr/local/share/t3os/`) are on the PC. The other scripts

@@ -221,6 +221,17 @@ def open_start(entries: List[dict]) -> Optional[dict]:
     return start
 
 
+def unfinished(entries: List[dict]) -> List[dict]:
+    """The starts since the last update that finished. The PC can still have files from each of them."""
+    starts: List[dict] = []
+    for entry in entries:
+        if entry.get("kind") in ("install", "updated"):
+            starts = []
+        elif entry.get("kind") == "update-started":
+            starts.append(entry)
+    return starts
+
+
 def first_line(path: str, pattern: str = "(.*)") -> str:
     try:
         match = re.search(pattern, Path(path).read_text(errors="replace"), re.M)
@@ -360,6 +371,7 @@ def masker() -> Callable[[str], str]:
     user = pwd.getpwuid(os.getuid())
     wifi = subprocess.run(["sudo", "-n", "cat", str(WIFI)], capture_output=True, text=True).stdout
     private = [user.pw_gecos.split(",")[0], *map(json.loads, re.findall(r'"(?:[^"\\]|\\.)+"', wifi))]
+    private += [tidy(text) for text in private]  # as in the report, where a special space is a normal one
     return doctor.masker("box", {socket.gethostname(), socket.gethostname().split(".")[0]}, user.pw_name, private)
 
 
@@ -393,8 +405,12 @@ def save(draft: dict) -> None:
     part.replace(path)
 
 
+def saved_draft(name: str) -> Optional[dict]:
+    return next((d for d in read_drafts() if d["id"] == name), None)
+
+
 def find_draft(name: str) -> dict:
-    draft = next((d for d in read_drafts() if d["id"] == name), None)
+    draft = saved_draft(name)
     if not draft:
         raise Stop(f"There is no draft '{name}'. See: t3os feedback list")
     return draft
@@ -494,11 +510,20 @@ def draft_report(args: argparse.Namespace) -> None:
         "hardware": hardware(), "kernel": os.uname().release}
     # The same report gets the same ID, so a loop makes one draft.
     name = hashlib.sha256(json.dumps(report).encode()).hexdigest()[:6]
-    known = next((d for d in read_drafts() if d["id"] == name), None)
-    if known and known.get("sent"):
-        raise Stop(f"This exact report was sent on {known['sent']}. Do not send it again.")
-    draft = known or {"id": name, "report": {**report, "failedChecks": failed_checks()}}
-    save(draft)
+    draft = saved_draft(name)
+    if not draft:
+        checks = failed_checks()
+        DRAFTS.mkdir(parents=True, exist_ok=True)
+        with (DRAFTS / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            # The doctor takes a while. In that time another agent can save this report, show it to the
+            # user and send it. Then that one counts, because the user said yes to it.
+            draft = saved_draft(name)
+            if not draft:
+                draft = {"id": name, "report": {**report, "failedChecks": checks}}
+                save(draft)
+    if draft.get("sent"):
+        raise Stop(f"This exact report was sent on {draft['sent']}. Do not send it again.")
     print(f"""{test_note()}Draft {name} is saved on this PC. Nothing was sent. "~", USER, box, IP and [redacted] replace private text.
 If something private is left, or it is wrong: t3os feedback drop {name}, and write it again.
 
@@ -642,8 +667,11 @@ def show_update(entries: List[dict]) -> None:
     now, newest = (entries[-1] if entries else {}), newest_release()
     start = open_start(entries)
     print(f"{test_note()}This PC runs {label(now)}. {compare(now, newest).replace('See what changed: t3os update', '').strip()}")
-    if start:
-        print(f"UNFINISHED UPDATE to {label(start.get('target') or {})}, started {start.get('time')} by {start.get('by')}.")
+    tried = unfinished(entries)
+    for entry in tried:
+        print(f"UNFINISHED UPDATE to {label(entry.get('target') or {})}, started {entry.get('time')} by {entry.get('by')}.")
+    if tried:  # without the reason of a stop: it can have private text, and people post this output
+        print(f"Files from it can be on this PC. The end of {HISTORY} says what was done.")
     if newest and ((newest.commit == now.get("commit") and not start)
                    or number(newest.version) < number(now.get("version"))):
         # A release can have been withdrawn even when there is nothing to install.
