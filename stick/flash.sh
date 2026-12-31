@@ -103,7 +103,7 @@ if [[ $(uname -s) == Darwin ]]; then
     dd if="$1" bs=4m status=progress | cmp -n "$3" - "/dev/$2"' bash "$iso" "$disk" "$size" 2>&1 | progress "$size" || fail "$broken"
   diskutil eject "/dev/$disk" || true # the drive is already written and checked
 else
-  [[ $disk =~ ^[a-z]+$ && -b /dev/$disk ]] || fail "give a whole disk like sdb"
+  (LC_ALL=C; [[ $disk =~ ^[a-z]+$ ]]) && [[ -b /dev/$disk ]] || fail "give a whole disk like sdb"
   dev=/dev/$disk
   before=$(identity)
   read -r tran kind _ <<<"$before"

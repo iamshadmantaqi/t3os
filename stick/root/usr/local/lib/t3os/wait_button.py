@@ -1,4 +1,4 @@
-"""Waits until X shows a mouse button as released. desktop_mcp.py runs it after a click.
+"""Waits until X shows a mouse button as released. desktop_mcp.py runs it after a click or drag.
 
 Openbox takes each click first, to give the window the focus. While it is busy, X shows
 the button as pressed, although xdotool has already released it.

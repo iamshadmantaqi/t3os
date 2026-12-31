@@ -5,7 +5,8 @@
 # Run it in a terminal. macOS opens one with zsh, so this needs its own bash.
 set -euo pipefail
 name=${1:?usage: secret.sh <wifi|tailscale|claude|...>}
-[[ $name =~ ^[a-z0-9-]+$ ]] || { echo "secret: use a short name such as wifi" >&2; exit 2; }
+# In the C locale, because a-z has no i in Turkish.
+(LC_ALL=C; [[ $name =~ ^[a-z0-9-]+$ ]]) || { echo "secret: use a short name such as wifi" >&2; exit 2; }
 dir=${T3OS_HOME:-$HOME/.config/t3os}/secrets
 umask 077
 mkdir -p "$dir"

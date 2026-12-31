@@ -217,6 +217,24 @@ class LayerTests(unittest.TestCase):
                 wifi = (self.cache / "stage/t3os/wifi.yaml").read_text()
                 self.assertIn(f'password: "{quoted}"', wifi)
 
+    def test_a_turkish_computer_can_build(self):
+        # In this locale of glibc, [a-z] does not match an i. macOS does not have the files to make it.
+        env = {"LC_ALL": "tr_TR.UTF-8", "LOCPATH": str(self.tmp)}
+        try:
+            subprocess.run(["localedef", "-i", "tr_TR", "-f", "UTF-8", str(self.tmp / "tr_TR.UTF-8")], capture_output=True)
+        except FileNotFoundError:
+            pass
+        if subprocess.run(["bash", "-c", "[[ i =~ ^[a-z]$ ]]"], env={**os.environ, **env}, capture_output=True).returncode == 0:
+            self.skipTest("no Turkish locale")
+        result = self.build(**env, T3OS_LAYER=str(self.tmp / "id.pub"), T3OS_USER="ali",
+                            T3OS_HOSTNAME="izmir", T3OS_TIMEZONE="Europe/Istanbul", T3OS_NAME="İpek")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Europe/Istanbul", (self.cache / "stage/autoinstall.yaml").read_text(encoding="utf-8"))
+        result = subprocess.run(["bash", str(STICK / "secret.sh"), "wifi"], input="example\n", text=True, capture_output=True,
+                                env={**os.environ, **env, "T3OS_HOME": str(self.tmp / "keys")})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.tmp / "keys/secrets/wifi").read_text(), "example")
+
     def test_settings_that_the_pc_would_refuse_stop_the_build(self):
         layer = {"T3OS_LAYER": str(self.tmp / "id.pub")}
         for password, good in (("1234567", False), ("12345678", True), ("éééé", True), ("a" * 63, True),
@@ -260,6 +278,17 @@ class LayerTests(unittest.TestCase):
                 result = self.build(T3OS_LAYER=str(self.tmp / "id.pub"), T3OS_NAME=name)
                 self.assertEqual(result.returncode == 0, good, result.stderr)
                 self.assertEqual("cannot have a colon or a control character" in result.stderr, not good)
+
+    def test_names_survive_a_computer_without_utf8(self):
+        config = self.tmp / "build.env"
+        config.write_text('T3OS_NAME="Zoë 🎉"\nWIFI_SSID="Zoë\'s iPhone"\nWIFI_PASS="correct horse"\n', encoding="utf-8")
+        # The second one stands in for a computer with a Latin-1 locale.
+        for env in ({"PYTHONIOENCODING": "latin-1"}, {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}):
+            with self.subTest(env=env):
+                result = self.build(T3OS_LAYER=str(self.tmp / "id.pub"), T3OS_CONFIG=str(config), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for file, text in (("autoinstall.yaml", 'realname: "Zoë 🎉"'), ("t3os/wifi.yaml", '"Zoë’s iPhone":')):
+                    self.assertIn(text, (self.cache / "stage" / file).read_text(encoding="utf-8"))
 
     def test_says_which_ssh_keys_it_skips(self):
         keys = self.tmp / "keys"

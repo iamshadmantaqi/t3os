@@ -6,6 +6,8 @@ Wants=t3os-wm.service
 After=t3os-wm.service
 
 [Service]
+# See t3os-display.service.
+ExecCondition=/bin/sh -c 'u=$$(sed -n s/^T3OS_USER=//p /etc/t3os/settings); [ "$$u" = %u ] || ! id "$$u" >/dev/null 2>&1'
 ExecStart=/usr/bin/python3 /usr/local/bin/t3os-space daemon
 # Not on-failure: a SIGTERM from another program counts as a clean end, and then no agent gets a
 # screen until somebody starts this again. `systemctl --user stop` still stops it.

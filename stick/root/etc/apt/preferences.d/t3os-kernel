@@ -2,6 +2,6 @@ Package: *
 Pin: release n=stonking*
 Pin-Priority: -10
 
-Package: linux-image-generic-hwe-26.04-edge linux-image-7.3.* linux-modules-7.3.* linux-main-modules-*-7.3.*
+Package: linux-image-generic-hwe-26.04-edge linux-image-7.3.* linux-image-unsigned-7.3.* linux-modules-7.3.* linux-main-modules-*-7.3.*
 Pin: release n=stonking*
 Pin-Priority: 500

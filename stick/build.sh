@@ -43,6 +43,9 @@
 # EXTRA_CMDLINE adds kernel flags, for example console=ttyS0 for a VM test.
 # Needs xorriso, curl, ssh-keygen, and python3. Works on macOS and Linux.
 set -euo pipefail
+# The installer reads UTF-8, so Python does too, whatever the settings of this computer say.
+export PYTHONUTF8=1
+unset PYTHONIOENCODING
 here=$(cd "$(dirname "$0")" && pwd)
 cache=$here/.cache
 iso_name=ubuntu-26.04-live-server-amd64.iso
@@ -61,6 +64,10 @@ version=$(field_of version) release_stage=$(field_of stage) commit=$(field_of co
 if [[ $commit =~ ^[0-9a-f]{40}$ ]]; then
   # All files of a tarball have the same date, so an edited file is newer.
   changes=$(find "$here" "$root"/{bin,docs,README.md,UPDATING.md} -name .cache -prune -o -type f ! -name .DS_Store -newer "$root/VERSION" -print)
+  # A release before 0.0.9 has no build-files.
+  while IFS= read -r -d '' file; do
+    [[ -e $root/$file || -L $root/$file ]] || changes+=${changes:+$'\n'}"$root/$file (missing)"
+  done < <(cat "$root/build-files" 2>/dev/null)
 elif prefix=$(git -C "$root" rev-parse --show-prefix 2>/dev/null) && [[ -z $prefix ]]; then
   commit=$(git -C "$root" rev-parse HEAD)
   changes=$(git -C "$root" status --porcelain -- stick bin docs README.md UPDATING.md VERSION)
@@ -156,7 +163,10 @@ allowed = {
     "WIFI_SSID", "WIFI_PASS_FILE", "WIFI_PASS", "TS_AUTHKEY_FILE", "TS_AUTHKEY",
     "TS_TAGS", "T3OS_HOME", "EXTRA_CMDLINE", "T3OS_INSTALL_PING", "DO_NOT_TRACK", "T3OS_LAYER",
 }
-sys.stdout.reconfigure(encoding="utf-8")
+# Two ways to give the same setting: one in the environment also wins over the other in the file.
+pairs = [("SSH_KEYS_FILE", "GITHUB_USER"), ("T3OS_HOSTNAME", "T3OS_HOSTNAME_PREFIX"),
+         ("WIFI_PASS_FILE", "WIFI_PASS"), ("TS_AUTHKEY_FILE", "TS_AUTHKEY")]
+other = {a: b for pair in pairs for a, b in (pair, pair[::-1])}
 with open(sys.argv[1]) as f:
     for line_no, line in enumerate(f, 1):
         try:
@@ -168,7 +178,7 @@ with open(sys.argv[1]) as f:
         key, sep, value = parts[0].partition("=")
         if len(parts) != 1 or not sep or key not in allowed or "\0" in value or "\n" in value:
             sys.exit(f"build: expected a supported KEY=value on config line {line_no}")
-        if key in os.environ:
+        if key in os.environ or os.environ.get(other.get(key, "")):
             continue
         if value and (key.endswith("_FILE") or key == "T3OS_HOME" or key == "T3OS_LAYER" and value != "none"):
             if value.startswith(("~/", "$HOME/", "${HOME}/")):
@@ -194,10 +204,11 @@ fi
 # Old settings sometimes escaped dollar signs for Bash. Never install a
 # broken console login silently.
 hash_pattern='^\$6\$(rounds=[0-9]+\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}$'
-[[ -z ${T3OS_PASSWORD_HASH:-} || $T3OS_PASSWORD_HASH =~ $hash_pattern ]] ||
+# The checks with a-z run in the C locale, because a-z has no i in Turkish.
+(LC_ALL=C; [[ -z ${T3OS_PASSWORD_HASH:-} || $T3OS_PASSWORD_HASH =~ $hash_pattern ]]) ||
   fail 'use a SHA-512 crypt hash for T3OS_PASSWORD_HASH with literal $ signs'
 user=${T3OS_USER:-$(id -un)}
-[[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || fail "T3OS_USER '$user' is not a valid Linux user name: use a-z, 0-9, _ and -"
+(LC_ALL=C; [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]) || fail "T3OS_USER '$user' is not a valid Linux user name: use a-z, 0-9, _ and -"
 # The installer stops on these names (its reserved-usernames file).
 case $user in root | admin | backup | games | news | mail | man | list | staff | users | operator | sync | sys | bin | daemon | \
   audio | video | voice | input | proxy | ftp | ssh | sudo | adm | kvm | maas | render | scanner | fuse | bind | nobody)
@@ -210,7 +221,7 @@ if (LC_ALL=C; [[ ${T3OS_NAME:-} == *[:[:cntrl:]]* ]]); then
 fi
 prefix=${T3OS_HOSTNAME_PREFIX:-t3os}
 for n in "$prefix" "${T3OS_HOSTNAME:-ok}"; do
-  [[ $n =~ ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ ]] || fail "'$n' is not a valid host name: use a-z, 0-9 and -"
+  (LC_ALL=C; [[ $n =~ ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$ ]]) || fail "'$n' is not a valid host name: use a-z, 0-9 and -"
 done
 channel=${T3CODE_CHANNEL:-stable}
 [[ $channel =~ ^(stable|nightly|preview)$ ]] || fail "T3CODE_CHANNEL must be stable, nightly, or preview"
@@ -220,7 +231,7 @@ ping=1
 [[ ${DO_NOT_TRACK:-0} =~ ^(0|false)$ ]] || ping=0
 zone=${T3OS_TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*zoneinfo/||p' || true)}
 zone=${zone:-UTC}
-[[ $zone =~ ^[A-Za-z0-9_+/-]+$ ]] || fail "T3OS_TIMEZONE '$zone' is not a time zone name"
+(LC_ALL=C; [[ $zone =~ ^[A-Za-z0-9_+/-]+$ ]]) || fail "T3OS_TIMEZONE '$zone' is not a time zone name"
 # Ubuntu's installer stops at a zone that it does not know. That includes old names, and a Mac
 # still uses some, such as Asia/Calcutta. So use today's name for the zone.
 tz=/usr/share/zoneinfo
@@ -319,7 +330,6 @@ escapes = {n: f"\\u{n:04x}" for n in (*range(0x7f, 0xa0), 0xfffe, 0xffff)}
 realname = json.dumps(name, ensure_ascii=False).translate(escapes)
 for k, v in {"@USER@": json.dumps(user), "@NAME@": realname, "@TIMEZONE@": zone, "@PASSWORD_HASH@": json.dumps(hash)}.items():
     text = text.replace(k, v)
-sys.stdout.reconfigure(encoding="utf-8")
 print(text, end="")
 PY
 
@@ -388,7 +398,7 @@ if [[ -z $layer ]]; then
   # The image, its modules, and every linux-main-modules-* package (zfs,
   # v4l2loopback, ...), which the modules package depends on.
   kernel=$(field linux-image-generic Depends | tr ',' '\n' |
-    grep -oE 'linux-(image|modules|main-modules-[a-z0-9]+)-[0-9][^ ]*')
+    LC_ALL=C grep -oE 'linux-(image|modules|main-modules-[a-z0-9]+)-[0-9][^ ]*')
   for pkg in $kernel; do fetch "$pkg"; done
   [[ $kernel == *linux-image-* && $kernel == *linux-modules-* ]] ||
     fail "no kernel image or modules in linux-image-generic"

@@ -6,6 +6,7 @@
 vg_gib() {
   vgs --noheadings --nosuffix --units b -o "$1" "$vg" | awk '{print int($1 / 1073741824)}'
 }
+root_gib() { df -B1 --output=size / | awk 'END {print int($1 / 1073741824)}'; }
 
 make_swap() {
   local ram disk size
@@ -14,8 +15,20 @@ make_swap() {
   size=$((ram > 32 ? ram : 32))
   # On a small disk, /home needs the space more. The doctor has the same rule.
   ((size <= disk / 8)) || size=$((disk / 8))
+  # The installer gives half of a small disk to /, and up to 100 GiB of a larger one. t3os uses
+  # less than 20. So swap goes there as a file if that leaves 40 GiB, and /home gets its space.
+  if ((size < 32 && $(root_gib) - size >= 40)) && ! lvs "$vg/swap" &>/dev/null; then
+    swap=/swap.img in_root=$size
+    [[ $(blkid -p -s TYPE -o value $swap) == swap ]] || {
+      fallocate -l "${size}g" $swap
+      chmod 600 $swap
+      mkswap -L swap $swap
+    }
+    return
+  fi
+  swap=/dev/$vg/swap
   lvs "$vg/swap" &>/dev/null || lvcreate -y -n swap -L "${size}g" "$vg"
-  [[ $(blkid -s TYPE -o value "/dev/$vg/swap") == swap ]] || mkswap -L swap "/dev/$vg/swap"
+  [[ $(blkid -s TYPE -o value "$swap") == swap ]] || mkswap -L swap "$swap"
 }
 
 # On a retry the LV can already exist, even if the next mkfs or mount failed.
@@ -25,7 +38,8 @@ make_data_volumes() {
   free=$(vg_gib vg_free)
   # T3 Code's data gets a quarter of the space, 32 to 128 GiB, so a full /home
   # cannot stop its database. A small disk has one volume.
-  if ((free >= 64)) && ! lvs "$vg/t3" &>/dev/null; then
+  # What a swap file saves in the volume group is for /home, so it does not count here.
+  if ((free - ${in_root:-0} >= 64)) && ! lvs "$vg/t3" &>/dev/null; then
     size=$((free / 4))
     ((size >= 32)) || size=32
     ((size <= 128)) || size=128
@@ -47,12 +61,12 @@ mount_storage() {
 }
 
 storage() {
-  local vg home=/home/${user:?} d tmp uid
+  local vg home=/home/${user:?} d tmp uid swap in_root
   vg=$(lvs --noheadings -o vg_name "$(findmnt -no SOURCE /)" | tr -d ' ')
   uid=$(id -u "$user")
   make_swap
   make_data_volumes
-  grep -q "^/dev/$vg/swap " /etc/fstab || echo "/dev/$vg/swap none swap sw 0 0" >>/etc/fstab
+  grep -q "^$swap " /etc/fstab || echo "$swap none swap sw 0 0" >>/etc/fstab
 
   # /home is one XFS volume with no mounts between repos, worktrees and package
   # caches, because hard links do not work across mounts. The copy that stays

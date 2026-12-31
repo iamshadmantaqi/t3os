@@ -69,7 +69,8 @@ fi
 chmod 600 "$t/etc/netplan/60-t3os.yaml"
 
 curtin in-target -- systemctl enable t3os-firstboot.service t3os-wifi.service hw-watchdog-load.service \
-  net-watchdog.timer chrony-wait.service cpu-performance.service t3os-kernel-check.service t3os-firewall.service
+  net-watchdog.timer chrony-wait.service cpu-performance.service t3os-kernel-check.service t3os-firewall.service \
+  t3os-vm-power-key.service
 curtin in-target -- systemctl mask sleep.target suspend.target hibernate.target \
   hybrid-sleep.target suspend-then-hibernate.target
 # /tmp on disk. The 26.04 default is a RAM tmpfs that agents fill.

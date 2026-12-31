@@ -1,0 +1,3 @@
+// Two agents can run apt-get install at the same time. Wait up to ten
+// minutes for the other install, as first boot and desktop setup do.
+Binary::apt-get::DPkg::Lock::Timeout "600";

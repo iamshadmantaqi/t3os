@@ -24,8 +24,9 @@ known=${T3OS_HOME:-$HOME/.config/t3os}/known_hosts
 
 # One line for each fact: the build ID, the name, the step on its screen, and "restarted"
 # after the last restart. systemd skips the first boot when `done` is there, so only then
-# its condition is "no". Until then the PC still has a restart to go. Sticks up to v0.0.8
-# have the step in /etc/issue.
+# its condition is "no". Until then the PC still has a restart to go. "earlier" says that
+# this restart was before wait.sh started. The 30 seconds are for a slow connection.
+# Sticks up to v0.0.8 have the step in /etc/issue.
 ask() { # <address> [<ssh option>]...
   local address=$1
   shift
@@ -36,6 +37,7 @@ ask() { # <address> [<ssh option>]...
     -o UserKnownHostsFile="$known" "$@" "$user@$address" '
     cat /etc/t3os/build-id; hostname; echo "$(sed -n "s/^  t3os: //p" /etc/issue /etc/issue.d/t3os.issue)"
     if [ -e /var/lib/t3os/done ] && [ "$(systemctl show -p ConditionResult --value t3os-firstboot)" = no ]; then
+      [ "$(cut -d. -f1 /proc/uptime)" -le '"$((SECONDS + 30))"' ] || echo earlier
       echo restarted
     fi' </dev/null
 } 2>/dev/null
@@ -45,7 +47,7 @@ ours() { # <reply of ask>
   local its_build its_name
   { read -r its_build && read -r its_name; } <<<"$1" || return 1
   [[ $its_build == "$build" && $old != *" $its_name "* ]] || return 1
-  if [[ -z $name && -n $first && $1 == *$'\nrestarted' ]]; then
+  if [[ -z $name && $1 == *$'\nearlier\nrestarted' ]]; then
     old+=" $its_name "
     say "skipping $its_name (already ready). Give its name to wait for it"
     return 1
@@ -60,7 +62,7 @@ ours() { # <reply of ask>
 }
 say() { printf '%3d min  %s\n' $((SECONDS / 60)) "$*"; }
 
-address='' last='' misses=0 changed=$SECONDS warned='' old='' first=1
+address='' last='' misses=0 changed=$SECONDS warned='' old=''
 say "waiting for the PC (no network while Ubuntu installs)"
 while ((SECONDS < 5400)); do
   if [[ -z $address ]]; then
@@ -71,7 +73,6 @@ while ((SECONDS < 5400)); do
       say "found PC at $address"
       break
     done
-    first=
     [[ -n $address ]] || reply=$pending
   elif ! reply=$(ask "$address" "$@") || ! ours "$reply"; then
     reply=''
