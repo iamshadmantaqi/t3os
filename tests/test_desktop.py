@@ -58,12 +58,13 @@ class DesktopTests(unittest.TestCase):
         aspeed, intel = "03:00.0 0300: 1a03:2000 (rev 41)", "00:02.0 0300: 8086:46a6 (rev 0c)"
         nvidia = "01:00.0 0302: 10de:2684 (rev a1)"
         for chips, waits in (((), False), ((network,), False), ((network, qemu), False), ((aspeed,), False),
-                             ((intel,), True), ((aspeed, nvidia), True)):
+                             ((intel,), True), ((aspeed, nvidia), True), (None, True)):
             with self.subTest(chips=chips), tempfile.TemporaryDirectory() as tmp:
                 run = command.replace("\\\n", "").replace("$$", "$").replace("/dev/dri", tmp)
                 run = run.replace("/usr/bin/Xvnc", "echo")
                 # The driver makes the render node during the first wait.
-                tools = f"lspci() {{ echo '{chr(10).join(chips)}'; }}\nsleep() {{ touch {tmp}/renderD128; }}\n"
+                lspci = "return 127" if chips is None else f"echo '{chr(10).join(chips)}'"
+                tools = f"lspci() {{ {lspci}; }}\nsleep() {{ touch {tmp}/renderD128; }}\n"
                 out = subprocess.check_output(["sh", "-c", tools + run], text=True)
                 self.assertTrue(out.startswith(":99 "), out[:20])
                 self.assertEqual(f"-rendernode {tmp}/renderD128" in out, waits, out)
