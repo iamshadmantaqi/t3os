@@ -177,6 +177,7 @@ one_apt() { (flock 9 && "$@") 9>/run/t3os-firstboot/apt.lock; }
 
 # Give each download one retry. Leave SSH and the desktop usable if it fails.
 try_tool_install() {
+  echo "==> Installing $2" # for the login screen, as in install-linux-user.sh
   as_user "$1" && return 0
   echo "t3os: retrying $2 in 10 s"
   sleep 10
@@ -267,7 +268,17 @@ try_step desktop "installing the agent screen"
 try_step claude "installing Claude Code"
 try_step codex "installing Codex"
 try_step t3code "installing T3 Code"
-! kill -0 "$tools" 2>/dev/null || status "installing dev tools (slow)"
+# On a slow network they take many minutes, so show which tool it is. The minutes move, so
+# that a long download does not look stuck.
+shown=''
+while kill -0 "$tools" 2>/dev/null; do
+  now="$((SECONDS / 60)) $(sed -n 's/ (.*//; s/^==> Installing //p' "$state/tools.log" 2>/dev/null | tail -n 1)" || true
+  if [[ $now != "$shown" ]]; then
+    shown=$now tool=${now#* }
+    minutes=${now%% *} status "installing dev tools (slow)${tool:+: $tool}"
+  fi
+  sleep 2
+done
 if wait "$tools"; then finished+=("installing dev tools"); else failed+=(tools); fi
 # Try the failed steps again for 10 minutes. Then finish without them. Not a number of
 # tries: a firewall that drops packets makes each try minutes long.

@@ -400,6 +400,10 @@ class FeedbackTests(CommandTests):
 
 
 class UpdateTests(CommandTests):
+    def finish(self, action, *args, stdin=""):
+        attempt = t3os.open_start(self.lines())["attempt"]
+        return self.run_command("update", action, *args, "--attempt", str(attempt), stdin=stdin)
+
     def test_shows_the_commits_and_the_newest_instructions(self):
         self.publish(NEW)
         _, out = self.run_command("update")
@@ -427,6 +431,61 @@ class UpdateTests(CommandTests):
         self.assertEqual(self.run_command("update", "start", NEXT.commit)[0], 0)
         self.assertEqual(self.lines()[-1]["target"]["commit"], NEXT.commit)
 
+    def test_a_second_agent_cannot_take_over_an_open_update(self):
+        def slow_release_check():
+            with mock.patch.object(t3os, "newest_release", return_value=NEW):
+                self.assertEqual(self.run_command("update", "start", NEW.commit)[0], 0)
+            return NEXT
+
+        with mock.patch.object(t3os, "newest_release", slow_release_check):
+            self.assertEqual(self.run_command("update", "start", NEXT.commit)[0], 1)
+        self.assertEqual(self.lines()[-1]["target"]["commit"], NEW.commit)
+        before = self.history.read_bytes()
+        for release in (NEW, NEXT):
+            self.publish(release)
+            code, out = self.run_command("update", "start", release.commit)
+            self.assertEqual(code, 1, out)
+            self.assertIn("already open", out)
+            self.assertEqual(self.history.read_bytes(), before)
+
+    def test_a_late_decline_keeps_the_version_another_agent_just_installed(self):
+        self.publish(NEW)
+        before = t3os.history()
+        self.assertEqual(self.run_command("update", "start")[0], 0)
+        self.assertEqual(self.finish("done", stdin='{"applied": []}')[0], 0)
+        # The decline read the old history, but the other agent finished before it got the lock.
+        with mock.patch.object(t3os, "history", side_effect=[before, t3os.history()]):
+            code, out = self.run_command("update", "declined", NEW.version)
+        self.assertEqual(code, 0, out)
+        last = self.lines()[-1]
+        self.assertEqual((last["kind"], last["commit"]), ("update-declined", NEW.commit))
+        self.assertIn("This PC runs it.", self.run_command("info")[1])
+
+    def test_a_late_done_or_stop_cannot_end_a_retry_of_the_same_release(self):
+        self.publish(NEW)
+        _, out = self.run_command("update", "start")
+        first = re.search(r"--attempt (\d+)", out)[1]
+        self.assertEqual(self.run_command("update", "stopped", "interrupted", "--attempt", first)[0], 0)
+        _, out = self.run_command("update", "start")
+        second = re.search(r"--attempt (\d+)", out)[1]
+        self.assertNotEqual(first, second)
+        before = self.history.read_bytes()
+        result = '{"applied": []}'
+        for command in (("done",), ("stopped", "late")):
+            for attempt in ((), ("--attempt", first)):
+                code, out = self.run_command("update", *command, *attempt, stdin=result)
+                self.assertEqual(code, 1, out)
+                self.assertIn("--attempt", out)
+                self.assertEqual(self.history.read_bytes(), before)
+        self.assertEqual(self.run_command("update", "done", "--attempt", second, stdin=result)[0], 0)
+
+    def test_an_update_started_by_the_old_command_can_still_finish(self):
+        start = {**INSTALL, "kind": "update-started", "target": NEW._asdict()}
+        self.history.write_text(self.history.read_text() + json.dumps(start) + "\n")
+        code, out = self.run_command("update", "done", stdin='{"applied": []}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.lines()[-1]["commit"], NEW.commit)
+
     def test_records_an_update(self):
         self.publish(NEW)
         self.history.write_text(self.history.read_text() + '{"broken')
@@ -437,9 +496,9 @@ class UpdateTests(CommandTests):
         self.assertEqual((self.lines()[-1]["version"], self.lines()[-1]["target"]["version"]), ("0.0.1", "0.0.2"))
         self.assertIn("UNFINISHED UPDATE to 0.0.2", self.run_command("info")[1])
         for bad in ("", "[]", "{}", '{"applied": [], "version": ["9"]}', '{"applied": [], "skipped": ["x"]}'):
-            self.assertEqual(self.run_command("update", "done", stdin=bad)[0], 1, bad)
+            self.assertEqual(self.finish("done", stdin=bad)[0], 1, bad)
         result = {"applied": ["a"], "skipped": [{"item": "b", "why": "c"}], "kept": ["/etc/x"], "pending": ["restart the PC"]}
-        self.assertEqual(self.run_command("update", "done", stdin=json.dumps(result))[0], 0)
+        self.assertEqual(self.finish("done", stdin=json.dumps(result))[0], 0)
         last = self.lines()[-1]
         self.assertEqual({k: last[k] for k in result}, result)
         self.assertEqual((last["kind"], last["version"], last["commit"], last["from"]["version"], last["by"], last["modified"]),
@@ -454,7 +513,7 @@ class UpdateTests(CommandTests):
         self.publish(NEW)
         self.assertEqual(self.run_command("update", "start")[0], 0)
         with mock.patch.object(t3os, "CACHE", Path("/dev/null/x")):  # fails for root too
-            code, out = self.run_command("update", "done", stdin='{"applied": []}')
+            code, out = self.finish("done", stdin='{"applied": []}')
         self.assertEqual(code, 0, out)
         self.assertIn("Only the notice cache could not be written", out)
         self.assertIn("Recorded: updated.", out)
@@ -463,14 +522,16 @@ class UpdateTests(CommandTests):
     def test_info_keeps_pending_items_after_later_history_entries(self):
         self.publish(NEW)
         self.assertEqual(self.run_command("update", "start")[0], 0)
-        self.assertEqual(self.run_command("update", "done", stdin='{"applied": ["a"], "pending": ["restart the PC"]}')[0], 0)
+        self.assertEqual(self.finish("done", stdin='{"applied": ["a"], "pending": ["restart the PC"]}')[0], 0)
         self.publish(NEXT)
-        for args in (("update", "declined", "0.0.10"), ("update", "start"), ("update", "stopped", "waiting")):
+        for args in (("update", "declined", "0.0.10"), ("update", "start")):
             with self.subTest(args=args):
                 self.assertEqual(self.run_command(*args)[0], 0)
                 self.assertIn("Waits since the last update: restart the PC", self.run_command("info")[1])
+        self.assertEqual(self.finish("stopped", "waiting")[0], 0)
+        self.assertIn("Waits since the last update: restart the PC", self.run_command("info")[1])
         self.assertEqual(self.run_command("update", "start")[0], 0)
-        self.assertEqual(self.run_command("update", "done", stdin='{"applied": ["b"], "pending": []}')[0], 0)
+        self.assertEqual(self.finish("done", stdin='{"applied": ["b"], "pending": []}')[0], 0)
         self.assertNotIn("Waits since the last update:", self.run_command("info")[1])
 
     def test_the_stage_comes_from_the_new_release(self):
@@ -479,18 +540,18 @@ class UpdateTests(CommandTests):
             self.publish(NEW._replace(stage=after))
             self.run_command("update", "start")
             self.assertEqual((self.lines()[-1]["stage"], self.lines()[-1]["target"]["stage"]), (before, after))
-            self.run_command("update", "done", stdin='{"applied": []}')
+            self.finish("done", stdin='{"applied": []}')
             self.assertEqual((self.lines()[-1]["version"], self.lines()[-1]["stage"]), ("0.0.2", after))
 
     def test_info_lists_each_update_and_a_stopped_attempt(self):
         for release in (NEW, NEXT):
             self.publish(release)
             self.assertEqual(self.run_command("update", "start")[0], 0)
-            self.assertEqual(self.run_command("update", "done", stdin='{"applied": []}')[0], 0)
+            self.assertEqual(self.finish("done", stdin='{"applied": []}')[0], 0)
         self.publish(t3os.Release("0.0.11", "alpha", "d" * 40))
         self.assertEqual(self.run_command("update", "start")[0], 0)
         self.assertIn("UNFINISHED UPDATE to 0.0.11", self.run_command("info")[1])
-        self.assertEqual(self.run_command("update", "stopped", "panel check failed")[0], 0)
+        self.assertEqual(self.finish("stopped", "panel check failed")[0], 0)
         _, out = self.run_command("info")
         for part in ("Since then: 2 updates", "Updated to 0.0.2 (bbbbbbb) on ",
                      "Updated to 0.0.10 (ccccccc) on ", "Update to 0.0.11 (ddddddd) stopped on "):
@@ -501,14 +562,14 @@ class UpdateTests(CommandTests):
     def test_stopped_needs_a_reason(self):
         self.publish(NEW)
         self.run_command("update", "start")
-        self.assertEqual(self.run_command("update", "stopped")[0], 1)
-        self.assertEqual(self.run_command("update", "stopped", "half done")[0], 0)
+        self.assertEqual(self.finish("stopped")[0], 1)
+        self.assertEqual(self.finish("stopped", "half done")[0], 0)
         self.assertEqual((self.lines()[-1]["version"], self.lines()[-1]["why"]), ("0.0.1", "half done"))
 
     def test_update_names_each_update_that_did_not_finish(self):
         self.publish(NEW)
         self.run_command("update", "start")
-        self.run_command("update", "stopped", "private notes")
+        self.finish("stopped", "private notes")
         self.publish(NEXT)
         self.run_command("update", "declined", NEXT.version)
         for tried in ([NEW.version], [NEW.version, NEXT.version]):
@@ -517,8 +578,9 @@ class UpdateTests(CommandTests):
             self.assertIn(str(self.history), out)
             self.assertNotIn("private notes", out)
             self.assertIn(f"OLD={OLD.commit}", out)
-            self.run_command("update", "start")
-        self.run_command("update", "done", stdin='{"applied": []}')
+            if len(tried) == 1:
+                self.assertEqual(self.run_command("update", "start")[0], 0)
+        self.finish("done", stdin='{"applied": []}')
         self.assertNotIn("UNFINISHED", self.run_command("update")[1])
 
     def notice(self, days=0):
@@ -604,7 +666,7 @@ class UpdateTests(CommandTests):
         with mock.patch.object(t3os.time, "time", return_value=time.time() + 7200):
             self.run_command("update", "told")
         self.assertEqual(self.notice(days=3 / 24), "")
-        self.run_command("update", "stopped", "half done")
+        self.finish("stopped", "half done")
         self.assertEqual(self.notice(), "")
 
     def test_notice_is_silent_without_news_and_on_every_problem(self):

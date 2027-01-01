@@ -17,8 +17,10 @@ release (NEW), and the commands that put both in a Git checkout.
   `update-started` after the last `install` or `updated`. An `update-stopped` ends the last
   start before it, and its `why` says what is done and what is left. For each start with no
   end, ask the user if another agent still works on it. If so, wait until it is done, and
-  start again here. Then continue: a file that already matches NEW is done. Trust the order
-  of the history, not its times.
+  start again here. If the last start is still open and nobody is working on it, run
+  `t3os update stopped "interrupted" --attempt N` with the `attempt` number of that start.
+  Omit `--attempt N` if the start has no number. Then continue: a file that already
+  matches NEW is done. Trust the order of the history, not its times.
 - **Check the checkout.** The commit of the release tag must be NEW. If it is not, stop
   and tell the user. If it is, run `git checkout --no-overwrite-ignore --detach <NEW>` in the
   checkout. Until then, its files are those of the last update, or of `main` in a new clone.
@@ -67,6 +69,8 @@ If `/var/lib/t3os/history.jsonl` is missing, start it with this line, as root wi
 1. Run `t3os doctor` and keep the output.
 2. Run `t3os update start <NEW>` with the full commit you checked. Stop on error.
    If the release changed, run `t3os update` and review the new release first.
+   Keep the attempt number it prints. Use it for N below. If an older command printed
+   no number, omit `--attempt N` even after installing the new command.
 
    Older versions ignore the argument. If `start` succeeds without printing a target,
    check `target.commit` on the last line of `/var/lib/t3os/history.jsonl`. If it
@@ -109,7 +113,7 @@ before, repair it, or put the file back from the backup.
 When every item is applied, or skipped with a reason:
 
 ```sh
-t3os update done <<'JSON'
+t3os update done --attempt N <<'JSON'
 {
   "applied": ["net-watchdog"],
   "skipped": [{"item": "kernel-source", "why": "26.04 has 7.3.0-10, older than the installed 7.3.0-15"}],
@@ -122,7 +126,7 @@ JSON
 
 `kept` lists each local change that you left in place, also a value that the release wanted
 to change. `doctor` lists the checks that got worse. If anything is unfinished, run
-`t3os update stopped "<what is done, what is left, and why>"` instead. The next agent
+`t3os update stopped "<what is done, what is left, and why>" --attempt N` instead. The next agent
 continues from there. Write `~` for the home folder, and no names or addresses.
 
 Then tell the user in a few lines: the new version, what you kept, what you skipped and

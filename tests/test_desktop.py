@@ -51,18 +51,23 @@ class DesktopTests(unittest.TestCase):
         header = (ROOT / "usr/local/share/t3os/desktop.png").read_bytes()[16:24]
         self.assertEqual("%dx%d" % struct.unpack(">II", header), SIZE)
 
-    def test_the_main_screen_waits_for_the_drivers_and_not_for_a_gpu(self):
+    def test_the_main_screen_waits_only_for_a_gpu_that_can_get_a_render_node(self):
         unit = (ROOT / "etc/systemd/user/t3os-display.service").read_text()
         command = re.search(r"^ExecStart=/bin/sh -c '(.*?)'$", unit, re.M | re.S).group(1)
-        with tempfile.TemporaryDirectory() as tmp:
-            command = command.replace("\\\n", "").replace("$$", "$").replace("/dev/dri", tmp)
-            command = command.replace("/usr/bin/Xvnc", "echo")
-            for driver, option in (("", ""), (f"touch {tmp}/renderD128", f" -rendernode {tmp}/renderD128")):
-                with self.subTest(driver=driver):
-                    tools = f"sleep() {{ echo waits; }}\nudevadm() {{ {driver or ':'}; }}\n"
-                    out = subprocess.check_output(["sh", "-c", tools + command], text=True)
-                    self.assertTrue(out.startswith(":99 "), out[:20])
-                    self.assertTrue(out.endswith(f"-desktop %H{option}\n"), out)
+        network, qemu = "00:03.0 0200: 8086:100e", "00:02.0 0300: 1234:1111 (rev 02)"
+        aspeed, intel = "03:00.0 0300: 1a03:2000 (rev 41)", "00:02.0 0300: 8086:46a6 (rev 0c)"
+        nvidia = "01:00.0 0302: 10de:2684 (rev a1)"
+        for chips, waits in (((), False), ((network,), False), ((network, qemu), False), ((aspeed,), False),
+                             ((intel,), True), ((aspeed, nvidia), True), (None, True)):
+            with self.subTest(chips=chips), tempfile.TemporaryDirectory() as tmp:
+                run = command.replace("\\\n", "").replace("$$", "$").replace("/dev/dri", tmp)
+                run = run.replace("/usr/bin/Xvnc", "echo")
+                # The driver makes the render node during the first wait.
+                lspci = "return 127" if chips is None else f"echo '{chr(10).join(chips)}'"
+                tools = f"lspci() {{ {lspci}; }}\nsleep() {{ touch {tmp}/renderD128; }}\n"
+                out = subprocess.check_output(["sh", "-c", tools + run], text=True)
+                self.assertTrue(out.startswith(":99 "), out[:20])
+                self.assertEqual(f"-rendernode {tmp}/renderD128" in out, waits, out)
 
     def test_the_bar_and_the_windows_mark_the_active_one_with_the_same_colors(self):
         bar = (ROOT / "etc/xdg/t3os/tint2rc").read_text()
@@ -268,6 +273,9 @@ systemctl() {
                 shown = Path(tmp, "issue.d/t3os.issue").read_text()
                 bars[status] = re.search(r"\x1b\[\d+;(\d+)m  (\S.*?) +\x1b", shown).groups()
                 self.assertIn("  t3os: " + status.replace("\\", "\\\\") + "\n", shown)  # agetty reads \n
+            subprocess.run(["bash", "-c", script, "console", "installing x: y", *"123456789"], check=True,
+                           env={**os.environ, "minutes": "12"})
+            self.assertIn("  SETTING UP: STEP 10 OF 10, 12 MIN  ", Path(tmp, "issue.d/t3os.issue").read_text())
         self.assertEqual(re.findall(r"^t3os .*$", issue, re.M), ["t3os Alpha Release 0.0.1 (abcdef0)"])
         self.assertEqual(re.findall(r"^  t3os: .*$", issue, re.M), ["  t3os: ready: ssh a@b"])
         self.assertIn("Ubuntu 26.04 \\n (\\l)\n", issue)
@@ -712,8 +720,11 @@ class SpaceDaemonTests(unittest.TestCase):
         spaces.create("Claude")
         run = self.mocks["subprocess"].run
         refused = subprocess.CalledProcessError(1, ["tailscale", "status"], stderr="box.example.ts.net")
+        denied = subprocess.CalledProcessError(1, ["tailscale", "serve"], stderr="box: Access denied: serve config denied")
         for result, reason in ((refused, "CalledProcessError tailscale status"),
-                               (subprocess.TimeoutExpired(["tailscale"], 5), "TimeoutExpired tailscale"),
+                               (denied, "CalledProcessError tailscale serve "
+                                        "(access denied. Run this once: sudo tailscale set --operator=$USER)"),
+                               (subprocess.TimeoutExpired(["tailscale"], 5, stderr=b"box"), "TimeoutExpired tailscale"),
                                (UnicodeDecodeError("utf-8", b"box\xff", 3, 4, ""), "UnicodeDecodeError"),
                                ("null", "TypeError"), ("{}", "KeyError"), ("box", "JSONDecodeError"),
                                (FileNotFoundError("tailscale"), None)):
