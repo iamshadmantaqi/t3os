@@ -408,18 +408,21 @@ echo "after the error"
         script = "set -Eeuo pipefail\nstate=$PWD\nagetty() { :; }\nfinished=()" + \
             steps.replace("/usr/local/lib/t3os/console", "show") + r"""
 sync() { :; }
-show() { [[ $1 != *"dev tools"* ]] || touch tools.shown; }
+show() { [[ $1 != *"dev tools"* ]] || { echo "$minutes min: $1" >>screen; touch "shown.${1##* }"; }; }
+sleep() { command sleep 0.01; }
 wait_for() { until [[ -e $1 ]]; do sleep 0.01; done; }
 tools() {
   echo ran >>tools.runs; touch tools.up; wait_for desktop.up
   [[ ! -e online ]] || return 0
-  wait_for tools.shown  # after all the others
+  # The screen names the tool only after all the other steps.
+  echo "==> Installing Go"; wait_for shown.Go
+  echo "from https://go.dev"; echo "==> Installing Chromium (170 MB)"; wait_for shown.Chromium
   echo blocked; false; echo "after the error"
 }
 desktop() { echo ran >>desktop.runs; touch desktop.up; wait_for tools.up; }
 claude() { [[ -e online ]] || { echo no claude; false; }; }
 codex() { :; }
-t3code() { :; }
+t3code() { until grep -q Go tools.log; do sleep 0.01; done; }
 finished=(start)  # the Bash of macOS cannot expand an empty array
 """ + lanes + r"""
 echo "finished: ${finished[*]}"
@@ -433,10 +436,12 @@ echo "failed: ${failed[*]-}"
                 return [line for line in lines if line.startswith("t3os: ")], lines[-2:]
             screen, end = boot()
             self.assertEqual(screen, [f"t3os: installing {what}" for what in (
-                "the agent screen", "Claude Code", "Codex", "T3 Code", "dev tools (slow)")])
+                "the agent screen", "Claude Code", "Codex", "T3 Code", "dev tools (slow): Go", "dev tools (slow): Chromium")])
+            self.assertEqual(Path(tmp, "screen").read_text().splitlines(), [
+                "0 min: installing dev tools (slow): Go", "0 min: installing dev tools (slow): Chromium"])
             self.assertEqual(end, ["finished: start installing the agent screen installing Codex installing T3 Code",
                                    "failed: claude tools"])
-            self.assertEqual(Path(tmp, "tools.log").read_text(), "blocked\n")
+            self.assertTrue(Path(tmp, "tools.log").read_text().endswith("(170 MB)\nblocked\n"))
             self.assertFalse(Path(tmp, "tools.done").exists())
             # The next try runs only the two steps that failed.
             Path(tmp, "online").touch()
@@ -483,7 +488,8 @@ wait $two
 """
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run(["bash", "-c", script], cwd=tmp, text=True, capture_output=True, timeout=30)
-            self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("failed", result.stdout)
             turns = Path(tmp, "apt").read_text().splitlines()
         self.assertCountEqual(turns, ["desktop starts", "desktop ends", "playwright starts", "playwright ends"])
         self.assertEqual(turns[0].split()[0], turns[1].split()[0])

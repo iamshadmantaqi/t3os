@@ -9,7 +9,8 @@
 # The mark uses full blocks only, because the console font has no half blocks.
 #
 # The bar says what a person has to know: pink, it works. Yellow, something needs a look.
-# Green, it is ready. It comes last, so a small screen shows it too.
+# Green, it is ready. It comes last, so a small screen shows it too. $minutes is optional: not
+# in STATUS, because stick/wait.sh prints each new STATUS as progress.
 set -euo pipefail
 pink=$'\e[95m' gray=$'\e[90m' off=$'\e[0m'
 # agetty reads a backslash as an escape.
@@ -37,7 +38,7 @@ case $status in
     color=$green_bar title="READY"
     text="You can take away the screen and the keyboard. Your agent does the rest." ;;
   *)
-    color=$pink_bar title="SETTING UP: STEP $(($# < steps ? $# + 1 : steps)) OF $steps"
+    color=$pink_bar title="SETTING UP: STEP $(($# < steps ? $# + 1 : steps)) OF $steps${minutes:+, $minutes MIN}"
     text="This usually takes 5 to 15 minutes, longer on a slow network.
   Do not turn the PC off." ;;
 esac

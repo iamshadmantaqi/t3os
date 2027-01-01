@@ -19,6 +19,271 @@ the diff does not: why, when to skip it, what it closes, and how to see that it 
 "New installs only" lists changes that an installed box cannot get, such as the disk
 layout.
 
+## v0.0.9
+
+A large release with fixes for agent screens, Ubuntu updates, second accounts, VMs and the
+doctor. Escape now stops an agent that types, agents do not wait for Tailscale, and GTK apps open
+at once. An Ubuntu upgrade no longer stops at the login screen, and it keeps the signed kernel to
+go back to. 73 of the 90 changes come from the community. Thank you!
+
+### On a box you already have
+
+**login-screen: Ubuntu updates no longer stop at `/etc/issue`**
+- Why: `/etc/issue` belongs to Ubuntu's `base-files` package, so an Ubuntu point release
+  stopped `apt-get full-upgrade` with a prompt or replaced the t3os login screen. Moving t3os
+  to `/etc/issue.d/t3os.issue` leaves `/etc/issue` as Ubuntu ships it. First boot also shows
+  a yellow screen when Tailscale fails to join
+- Do: install `/usr/local/lib/t3os/console` (and `/usr/local/bin/t3os` in `t3os-command`). Do
+  this item before `t3os update done`, because `t3os` updates the version line in
+  `/etc/issue.d/t3os.issue`. Run:
+
+  ```sh
+  sudo dpkg --force-confold --configure -a
+  sudo sh -c 'mkdir -p /etc/issue.d && if grep -q "^  t3os: " /etc/issue; then
+    cp /etc/issue /etc/issue.d/t3os.issue && . /etc/os-release && printf "%s %s\n\n" "$PRETTY_NAME" "\\n \\l" >/etc/issue; fi'
+  [ -e /etc/issue.d/t3os.issue ] || sudo /usr/local/lib/t3os/console "ready: ssh $(id -un)@$(hostname)"
+  sudo agetty --reload
+  ```
+
+  The line with `console` is for a PC where Ubuntu already replaced the login screen
+- Restarts: nothing (reloads the console login screen only)
+- Check: `dpkg --verify base-files` prints no line with `/etc/issue`,
+  `grep -c '^  t3os: ' /etc/issue.d/t3os.issue` prints `1`, and
+  `grep -c -e '/etc/issue.d/t3os.issue' -e 'Tailscale not joined:' /usr/local/lib/t3os/console`
+  prints `2`
+
+**signed-kernel: `apt full-upgrade` keeps the signed backup kernel**
+- Why: when a new Linux 7.3 kernel came out, `sudo apt full-upgrade` replaced the previous
+  7.3 kernel with an unsigned copy, which does not boot with Secure Boot on
+- Do: install `/etc/apt/preferences.d/t3os-kernel`. If this PC already lost a signed kernel, these
+  commands get it back. If not, they change nothing. If the unsigned one is the kernel that runs now
+  (`uname -r`), do not run them yet: write them under `pending`, for after the next restart
+
+  ```sh
+  sudo apt-get update
+  dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'linux-image-unsigned-7.3.*' 2>/dev/null |
+    sed -n 's/^ii *linux-image-unsigned-/linux-image-/p' | xargs -r sudo apt-get install -y
+  ```
+- Restarts: nothing
+- Check: `grep -c 'linux-image-unsigned-7\.3\.\*' /etc/apt/preferences.d/t3os-kernel` prints
+  `1`, and after the commands `dpkg -l 'linux-image-unsigned-7.3.*' | grep ^ii` prints nothing
+
+**apt-lock-wait: `apt-get` waits for another agent to finish installing packages**
+- Why: when two agents ran `apt-get install` at the same time, the second failed at once on
+  the dpkg lock instead of waiting
+- Do: install the new file `/etc/apt/apt.conf.d/55t3os-lock` (mode 644)
+- Restarts: nothing
+- Check: `grep -c 'DPkg::Lock::Timeout "600"' /etc/apt/apt.conf.d/55t3os-lock` prints `1`
+
+**screen-services: a second account no longer takes over or loops the screen services**
+- Why: the four screen services started in every account that logged in. A second account
+  failed in a loop, or took `/tmp/t3os-spaces` first and left the main account with no
+  screens. Also, `t3os-spaced` stayed stopped after an unexpected SIGTERM instead of
+  restarting. And after an update, the picture on the main screen kept showing the old
+  version until `t3os-panel` restarted
+- Do: install `/etc/systemd/user/t3os-display.service`,
+  `/etc/systemd/user/t3os-panel.service`, `/etc/systemd/user/t3os-spaced.service`,
+  `/etc/systemd/user/t3os-wm.service` and `/etc/tmpfiles.d/t3os-spaces.conf`, and do
+  `screen-daemon` and `desktop-tools` too. Run `systemctl --user daemon-reload` in each
+  account that is logged in. Only when another account has these services too
+  (`pgrep -a -u <account> Xvnc` prints something): people can use its screens now, so ask
+  first; after a yes, run `systemctl --user stop t3os-spaced t3os-panel t3os-wm t3os-display`
+  in that account. In each such case, write a restart of the PC under `pending` so the t3os
+  account has all screens. After `t3os update done`, if `t3os-panel` is active, run
+  `systemctl --user restart t3os-panel` so the main screen shows the new version
+- Restarts: `t3os-panel` (after `t3os update done`, closes no apps). The `t3os-spaced`
+  restart is in `screen-daemon`. Stopping the services in another account closes its screens
+  after the user says yes
+- Check: `grep -c 'T3OS_USER=' /etc/systemd/user/t3os-display.service /etc/systemd/user/t3os-panel.service /etc/systemd/user/t3os-spaced.service /etc/systemd/user/t3os-wm.service`
+  prints `1` for all four files, `grep -c '^Restart=always$' /etc/systemd/user/t3os-spaced.service`
+  prints `1`, and `grep -c '^R! /tmp/t3os-space\[s\]$' /etc/tmpfiles.d/t3os-spaces.conf`
+  prints `1`
+
+**screen-daemon: agents do not wait for Tailscale, user forwards stay, and more screen fixes**
+- Why: the screen service replaced or removed user forwards on ports 5911 to 5950, and agents
+  waited for each other when Tailscale did not answer. Also: an agent screen slowed to 1
+  frame a second after a resize; closing a screen logged failures for Openbox and the bar;
+  two agents downloading a file with the same name lost one; a killed X server blocked its
+  screen number; the t3os menu was empty when `/tmp/t3os-spaces` was missing; the error for a
+  foreign `/tmp/t3os-spaces` told agents to delete it; and `t3os-space view` help missed the
+  steps to take over
+- Do: install `/usr/local/bin/t3os-space` (and `/usr/local/lib/t3os/desktop_mcp.py` in
+  `desktop-tools`). When `t3os-space list` is empty, run
+  `systemctl --user restart t3os-spaced` (this one restart covers `screen-services` and
+  `screen-daemon`). A screen stays in the list for up to 30 minutes after its session; if you
+  cannot wait, write the restart and the next step under `pending`. After that restart or a
+  restart of the PC: 0.0.8 kept no records, so its forwards can stay for ever. In
+  `tailscale serve status --json`, look for ports 5911 to 5950 that go to the same port on
+  `localhost` and have no file in `~/.local/state/t3os/forwards/`. They are from 0.0.8 or
+  from the user: ask the user, then run `tailscale serve --tcp=<port> off`. Tell the user
+  that Chrome on an agent screen now saves downloads in `~/Downloads/screen-<N>/`
+- Restarts: the screen service (`t3os-spaced`), which closes every agent screen and its apps
+- Check: `grep -c 'state/t3os/forwards' /usr/local/bin/t3os-space` prints `1`
+
+**desktop-tools: Escape stops typing, clicks and keys stay in order, and more fixes**
+- Why: pressing Escape did not stop `type_text`, and waiting clicks or keys still ran after a
+  stop; when a screen died while an agent typed, the rest of the text could go to the new
+  screen; a click, drag or key during typing split text or
+  triggered shortcuts; a drag past the left edge left the mouse button down; a killed server
+  left spare keys taken so non-ASCII typing failed on a resumed screen; `screen_info` used
+  the local host name instead of the Tailscale name and did not wait for a new forward; after
+  `t3os-spaced` restarted, an agent could not get a new screen or missed the notice;
+  `windows` split a title with a line break across rows; apps on a shared screen stayed in a
+  deleted project folder; the error for `/tmp/t3os-spaces` owned by another user told agents
+  to delete it; and `env -u DISPLAY` did not stay headless in child shells on shared screens
+- Do: install `/usr/local/lib/t3os/desktop_mcp.py`, `/usr/local/lib/t3os/wait_button.py` and
+  `/usr/local/lib/t3os/agent-shell.sh`
+- Restarts: nothing (only new agent sessions and new shells pick up the changes)
+- Check: `grep -c -e 'notifications/cancelled' -e 'def tailnet_host' /usr/local/lib/t3os/desktop_mcp.py`
+  prints `2`, `grep -c 'click or drag' /usr/local/lib/t3os/wait_button.py` prints `1`, and
+  `grep -Fc 'T3OS_SCREEN="$_t3os_key $T3OS_DISPLAY"' /usr/local/lib/t3os/agent-shell.sh`
+  prints `1`
+
+**agent-notes-and-openbox: fast clicks after non-Latin text, no Print error, and working sudo check**
+- Why: agents ran `sudo -n -v`, which can fail even when passwordless `sudo` works; clicks
+  waited seconds after typing in non-Latin alphabets because Openbox rebound shortcuts on
+  each keymap change; Print, Alt+Print and Super+E opened an error dialog that took the
+  keyboard; and an emoji in `/etc/t3os/AGENTS.md` stopped Codex from reading its config
+- Do: save `/etc/codex/managed_config.toml` and `/etc/xdg/t3os/openbox-rc.xml` if they have
+  local changes. Install `/etc/t3os/AGENTS.md` and `/usr/local/sbin/t3os-desktop-setup`, then
+  run `sudo t3os-desktop-setup` and put local changes back. New screens use the new Openbox
+  settings at once; on an already open screen (such as `:99`), run
+  `DISPLAY=:99 openbox --reconfigure`
+- Restarts: nothing (`openbox --reconfigure` keeps windows open; new agent sessions read the
+  new notes)
+- Check: `grep -c 'sudo -n true' /etc/t3os/AGENTS.md /etc/codex/managed_config.toml` prints
+  `1` for both files, and
+  `grep -c 'rebindOnMappingNotify' /usr/local/sbin/t3os-desktop-setup /etc/xdg/t3os/openbox-rc.xml`
+  prints `1` for both files
+
+**portal-delay: GTK apps open at once on agent screens when a desktop portal is installed**
+- Why: GTK apps on agent screens waited more than a minute for a portal that cannot start
+  without a display in the user session
+- Do: install the new file
+  `/usr/local/share/dbus-1/services/org.freedesktop.portal.Desktop.service` (mode 644). The
+  folders `/usr/local/share/dbus-1` and `/usr/local/share/dbus-1/services` can be new; give
+  them mode 755, or D-Bus cannot read the file and nothing changes. Then run
+  `systemctl --user reload dbus`. If no desktop is logged in, also run
+  `systemctl --user stop xdg-desktop-portal`. If somebody made a `portals.conf` with
+  `default=none` because of this problem, it can go
+- Restarts: nothing
+- Check: `grep -c 'xdg-desktop-portal.service' /usr/local/share/dbus-1/services/org.freedesktop.portal.Desktop.service`
+  prints `2`. If no desktop is logged in,
+  `busctl --user --timeout=5 call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Peer Ping`
+  fails at once with `exited with status 1` (if it says `Connection timed out`, check the
+  folder modes; if they are right, an app still waits for the portal, so try again after 2
+  minutes)
+
+**tmux-env: closing an agent's screen no longer stops other people's tmux jobs**
+- Why: when an agent started the tmux server, all sessions inherited its variables, so
+  closing that agent's screen also stopped other agents' and users' tmux jobs
+- Do: install the new file `/etc/tmux.conf` (mode 644). If `/etc/tmux.conf` already exists on
+  the PC, merge the new lines into it instead of replacing it. If a tmux server is already
+  running, load it from a shell that is not an agent's: `tmux source-file /etc/tmux.conf`
+- Restarts: nothing (running tmux sessions stay open)
+- Check: `grep -c 'update-environment T3OS_SCREEN' /etc/tmux.conf` prints `1`
+
+**terminal-names: tmux and nano start over SSH from Ghostty and kitty**
+- Why: Ubuntu does not know the names `xterm-ghostty` and `xterm-kitty` that these two
+  terminals send over SSH
+- Do: install the new file `/etc/tmpfiles.d/t3os-terminals.conf` (mode 644), then run
+  `sudo systemd-tmpfiles --create t3os-terminals.conf`
+- Restarts: nothing
+- Check: `grep -c 'xterm-ghostty' /etc/tmpfiles.d/t3os-terminals.conf` prints `1`, and
+  `infocmp xterm-ghostty` and `infocmp xterm-kitty` each print a description
+
+**vm-power-button: the host of a VM can turn it off with the virtual power button**
+- Why: Proxmox, Incus and other hosts stop a VM with its virtual power button, which t3os
+  ignored, so the host waited up to 3 minutes and then cut power
+- Do: install the new file `/etc/systemd/system/t3os-vm-power-key.service` (mode 644) and
+  `/etc/systemd/logind.conf.d/90-t3os.conf` (keep any local changes in `90-t3os.conf`). Then
+  run `sudo systemctl daemon-reload`, `sudo systemctl enable --now t3os-vm-power-key.service`
+  and `sudo systemctl reload systemd-logind`. Do this on each PC, as a new install does. Outside a
+  VM, systemd skips the service, and a short press on the button still does nothing
+- Restarts: nothing
+- Check: `grep -c '^ConditionVirtualization=vm$' /etc/systemd/system/t3os-vm-power-key.service`
+  prints `1`, `grep -c 't3os-vm-power-key.service' /etc/systemd/logind.conf.d/90-t3os.conf`
+  prints `1`, and `systemctl is-enabled t3os-vm-power-key.service` prints `enabled`. In a VM,
+  `busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager HandlePowerKey`
+  prints `s "poweroff"`, or the value that the user chose
+
+**codex-hourly-update: the hourly Codex update no longer stops open Codex terminals**
+- Why: `codex update` now restarts the shared Codex server inside the hourly service, and
+  systemd stops that server when the job ends, disconnecting open Codex terminals
+- Do: install `/usr/local/bin/t3os-update-agents`
+- Restarts: nothing (counts from the next hourly run)
+- Check: `grep -c 'packages/standalone' /usr/local/bin/t3os-update-agents` prints `1`
+
+**network-scripts: network watchdog handles hung tailscaled, and Wi-Fi changes keep networkd access**
+- Why: `net-watchdog` waited for ever when `tailscaled` hung and stopped repairing a lost
+  network; `t3os-wifi` ran `netplan apply` with `umask 077`, blocking `systemd-networkd` from
+  reading its `.network` files
+- Do: install `/usr/local/sbin/net-watchdog` and `/usr/local/sbin/t3os-wifi`
+- Restarts: nothing (each runs on its next timer or Wi-Fi change)
+- Check: `grep -c 'timeout 10 tailscale' /usr/local/sbin/net-watchdog` prints `1`, and
+  `grep -c '^umask 022$' /usr/local/sbin/t3os-wifi` prints `1`
+
+**t3os-command: it names an update that was stopped, and a feedback report stays as the user saw it**
+- Why: `t3os update` did not name stopped updates, so later updates treated half-applied
+  files as local changes; two agents drafting the same feedback report could overwrite each
+  other or lose the sent mark; a report could show a Wi-Fi name with a special space;
+  `t3os update done` and `t3os update told` crashed when the notice cache was unwritable, and
+  two sessions could overwrite an acknowledgment; a full disk stopped `t3os guide` and
+  `t3os update`; and `--help` did not list the doctor's requests
+- Do: install `/usr/local/bin/t3os` (before `t3os update done`)
+- Restarts: nothing
+- Check: `grep -c -e 'def unfinished' -e 'def saved_draft' -e '/etc/issue.d/t3os.issue' /usr/local/bin/t3os`
+  prints `3`
+
+**doctor: stronger redaction, new warnings, and fewer false alarms**
+- Why: shared reports now hide PEM private keys, short IPv6 addresses, `~/.t3/projects` and
+  `~/.t3/scratch` names, login names in systemd mount units, and escaped Wi-Fi or full names.
+  New checks warn when VNC listens outside loopback and tailnet, when Codex has an old copy
+  of `AGENTS.md`, when a release was withdrawn, when a kernel task hung in I/O wait, and when
+  `ps` fails. False alarms are gone for Vite+ Node processes, encrypted backup drives,
+  single-quoted Codex settings, example headers in multiline Codex instructions, macOS
+  Tailscale paths on Linux, home-folder Python files during SSH probes, and duplicate or slow
+  Git `tmp_pack` scans
+- Do: install `/usr/local/bin/t3os-doctor`
+- Restarts: nothing
+- Check: `grep -c -e 'def mask_private_keys' -e 'def codex_has_manifest' -e 'def mask_ipv6' /usr/local/bin/t3os-doctor`
+  prints `3`
+
+**firstboot-scripts: safer dev-tool and GitHub key downloads on retries**
+- Why: if first boot or the dev-tool installer runs again, a failed download no longer runs
+  half of an installer or replaces a working GitHub CLI key, and a missing release tag skips
+  the broken download. Installing `storage.sh` keeps the installed files in sync with the
+  release (its swap-file layout is for new installs only)
+- Do: install `/usr/local/sbin/t3os-firstboot`, `/usr/local/lib/t3os/packages.sh`,
+  `/usr/local/lib/t3os/storage.sh` and `/usr/local/share/t3os/install-linux-user.sh`. Do not
+  run `t3os-firstboot` or `storage.sh`
+- Restarts: nothing
+- Check: `grep -Fc 'bash <<<"$script"' /usr/local/sbin/t3os-firstboot` prints `1`,
+  `grep -Fc 'mv "$key.new" "$key"' /usr/local/lib/t3os/packages.sh` prints `1`,
+  `grep -Fc 'root_gib()' /usr/local/lib/t3os/storage.sh` prints `1`, and
+  `grep -Fc 'run_installer()' /usr/local/share/t3os/install-linux-user.sh` prints `1`
+
+### New installs only
+
+- **More space for `/home` on 128 and 256 GB disks:** swap is now `/swap.img` on `/` when `/`
+  keeps at least 40 GiB, giving `/home` about a third more space. Updates never change disks.
+- **Full firmware storage:** the installer checks free EFI variable space before erasing the
+  disk and installs GRUB to `EFI/BOOT` when less than 4 KB is left, or stops before erasing.
+- **`stick/build.sh` and `stick/secret.sh`:** an environment setting wins over its paired
+  setting in `build.env`; checks work in a Turkish locale and without a UTF-8 locale; a colon
+  or control character in `T3OS_NAME` stops the build instead of the install; emoji in
+  `T3OS_NAME` stay intact; and deleting a file marks a release build as modified.
+- **`stick/flash.sh`:** flushes Linux disk buffers before comparing, so verification reads
+  the USB drive instead of memory.
+- **Install screen:** step lines fit 80 columns even with a long disk model name.
+- **Setup scripts (`wait.sh`, `desktop.sh`, `github.sh`):** `wait.sh` skips an already ready
+  PC even if its first probe is silent; `desktop.sh` finishes after a viewer resizes the main
+  screen, keeps one Codex desktop table when quoted or spaced, and leaves an existing port
+  5999 forward alone; `github.sh` checks the PC's own key without forwarding the setup
+  computer's SSH agent and fails when GitHub login or SSH fails.
+- **Setup prompt and docs:** the setup prompt extracts into a temporary folder so retries
+  work after a failed download, and Codex users can verify login without calling Claude.
+
 ## v0.0.8
 
 A small release that uses less CPU and memory. Screenshots, the cleanup of agent screens and

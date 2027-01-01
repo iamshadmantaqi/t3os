@@ -411,6 +411,8 @@ class Spaces:
             before, failed = failed, {}
             for what, e in errors.items():
                 failed[what] = [type(e).__name__, *getattr(e, "cmd", [])]  # its text can have private names
+                if "Access denied" in str(getattr(e, "stderr", "")):  # bytes after a timeout
+                    failed[what].append("(access denied. Run this once: sudo tailscale set --operator=$USER)")
                 if failed[what] != before.get(what):
                     print(f"Tailscale forwards, {what}:", *failed[what], file=sys.stderr, flush=True)
                     pause = 1

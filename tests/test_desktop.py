@@ -272,6 +272,9 @@ systemctl() {
                 shown = Path(tmp, "issue.d/t3os.issue").read_text()
                 bars[status] = re.search(r"\x1b\[\d+;(\d+)m  (\S.*?) +\x1b", shown).groups()
                 self.assertIn("  t3os: " + status.replace("\\", "\\\\") + "\n", shown)  # agetty reads \n
+            subprocess.run(["bash", "-c", script, "console", "installing x: y", *"123456789"], check=True,
+                           env={**os.environ, "minutes": "12"})
+            self.assertIn("  SETTING UP: STEP 10 OF 10, 12 MIN  ", Path(tmp, "issue.d/t3os.issue").read_text())
         self.assertEqual(re.findall(r"^t3os .*$", issue, re.M), ["t3os Alpha Release 0.0.1 (abcdef0)"])
         self.assertEqual(re.findall(r"^  t3os: .*$", issue, re.M), ["  t3os: ready: ssh a@b"])
         self.assertIn("Ubuntu 26.04 \\n (\\l)\n", issue)
@@ -716,8 +719,11 @@ class SpaceDaemonTests(unittest.TestCase):
         spaces.create("Claude")
         run = self.mocks["subprocess"].run
         refused = subprocess.CalledProcessError(1, ["tailscale", "status"], stderr="box.example.ts.net")
+        denied = subprocess.CalledProcessError(1, ["tailscale", "serve"], stderr="box: Access denied: serve config denied")
         for result, reason in ((refused, "CalledProcessError tailscale status"),
-                               (subprocess.TimeoutExpired(["tailscale"], 5), "TimeoutExpired tailscale"),
+                               (denied, "CalledProcessError tailscale serve "
+                                        "(access denied. Run this once: sudo tailscale set --operator=$USER)"),
+                               (subprocess.TimeoutExpired(["tailscale"], 5, stderr=b"box"), "TimeoutExpired tailscale"),
                                (UnicodeDecodeError("utf-8", b"box\xff", 3, 4, ""), "UnicodeDecodeError"),
                                ("null", "TypeError"), ("{}", "KeyError"), ("box", "JSONDecodeError"),
                                (FileNotFoundError("tailscale"), None)):
